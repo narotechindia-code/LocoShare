@@ -142,6 +142,10 @@ body {
   text-align: center;
 }
 
+.mobile-hero-logo {
+  display: none;
+}
+
 .hero-badge {
   display: inline-flex;
   align-items: center;
@@ -627,6 +631,17 @@ body {
 }
 
 @media (max-width: 600px) {
+  .mobile-hero-logo {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 18px;
+  }
+  .mobile-hero-logo img {
+    width: 88px;
+    height: 88px;
+    object-fit: contain;
+    filter: drop-shadow(0 12px 24px rgba(255, 213, 79, 0.35));
+  }
   .hide-mobile {
     display: none;
   }
