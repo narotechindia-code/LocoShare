@@ -19,8 +19,8 @@ android {
         applicationId = "com.narotech.locoshare"
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionCode = 2
+        versionName = "26.11.12.1"
     }
 
     signingConfigs {

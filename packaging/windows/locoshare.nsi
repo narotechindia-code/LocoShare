@@ -33,7 +33,7 @@ Section "LocoShare Application (Required)" SecMain
   WriteRegStr HKCU "Software\Narotech India\LocoShare" "" $INSTDIR
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "DisplayName" "LocoShare"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "Publisher" "Narotech India"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "DisplayVersion" "26.11.12.1"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "DisplayIcon" "$INSTDIR\LocoShare.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LocoShare" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
 

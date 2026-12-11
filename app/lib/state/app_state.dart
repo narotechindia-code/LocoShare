@@ -63,6 +63,7 @@ class AppState extends ChangeNotifier {
 
   // Clipboard monitoring
   Timer? _clipboardTimer;
+  Timer? _presenceTimer;
   String _lastClipboardText = '';
   bool _ignoreNextClipboardChange = false;
 
@@ -82,7 +83,7 @@ class AppState extends ChangeNotifier {
     });
 
   List<DeviceInfoModel> get connectedDevices =>
-      devices.where((d) => d.isOnline || d.isPaired).toList();
+      devices.where((d) => d.isOnline).toList();
 
   List<TransferRecord> get history => List.unmodifiable(_history);
   List<PendingTransferFile> get pendingFiles => List.unmodifiable(_pendingFiles);
@@ -150,6 +151,7 @@ class AppState extends ChangeNotifier {
     _wireNetworkCallbacks();
     final ip = await platform.getLocalIpAddress();
     await network.start(ip: ip);
+    _startPresenceReaper();
     await platform.updateOngoingStatusNotification(connectedDevices: devices);
 
     if (settings.clipboardSyncEnabled && settings.clipboardPermissionGranted) {
@@ -871,9 +873,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _startPresenceReaper() {
+    _presenceTimer?.cancel();
+    _presenceTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      final now = DateTime.now();
+      var changed = false;
+      for (final id in _devices.keys.toList()) {
+        final d = _devices[id]!;
+        if (d.status == DeviceConnectionStatus.connected &&
+            now.difference(d.lastActive).inSeconds > 10) {
+          _devices[id] = d.copyWith(status: DeviceConnectionStatus.offline);
+          changed = true;
+        }
+      }
+      if (changed) {
+        notifyListeners();
+        platform.updateOngoingStatusNotification(connectedDevices: devices);
+      }
+    });
+  }
+
   @override
   void dispose() {
     _clipboardTimer?.cancel();
+    _presenceTimer?.cancel();
     network.dispose();
     super.dispose();
   }
