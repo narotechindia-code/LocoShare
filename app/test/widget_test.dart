@@ -52,11 +52,11 @@ void main() {
       netB.getDeviceName = () => 'Receiver-B';
       netB.getReceiveLocation = () => receiveDir.path;
       netB.onIncomingTransferPrompt = (_) async => true;
-      await netB.start(ip: '127.0.0.1');
+      await netB.start(ip: '127.0.0.1', enableDiscovery: false);
 
       final netA = NetworkService(secA);
       netA.getDeviceName = () => 'Sender-A';
-      await netA.start(ip: '127.0.0.1');
+      await netA.start(ip: '127.0.0.1', enableDiscovery: false);
 
       final sampleFile = File(p.join(tempDir.path, 'hello_locoshare.txt'));
       final payload = List<int>.generate(150000, (i) => i % 251);

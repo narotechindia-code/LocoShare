@@ -1,7 +1,7 @@
 name: locoshare
 description: "LocoShare by Narotech India — Cross-Device File Sharing and Synchronization."
 publish_to: 'none'
-version: 26.11.12+1
+version: 26.11.12+2
 
 environment:
   sdk: ^3.11.0

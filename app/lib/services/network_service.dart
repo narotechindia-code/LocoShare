@@ -67,10 +67,12 @@ class NetworkService {
 
   NetworkService(this._security);
 
-  Future<void> start({required String ip}) async {
+  Future<void> start({required String ip, bool enableDiscovery = true}) async {
     localIp = ip;
     await _startTcpServer();
-    await _startUdpDiscovery();
+    if (enableDiscovery) {
+      await _startUdpDiscovery();
+    }
     _startCodeExpiryTimer();
   }
 

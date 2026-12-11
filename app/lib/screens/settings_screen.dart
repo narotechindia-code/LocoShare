@@ -277,7 +277,7 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 10),
             Text('LocoShare', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 2),
-            Text('v26.11.12.1 • Narotech India', style: Theme.of(context).textTheme.bodyMedium),
+            Text('v26.11.12.2 • Narotech India', style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 8),
             Text(
               'Encrypted LAN file sharing (X25519 + ChaCha20-Poly1305). No cloud uploads.',

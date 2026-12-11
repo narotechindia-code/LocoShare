@@ -882,7 +882,11 @@ class AppState extends ChangeNotifier {
         final d = _devices[id]!;
         if (d.status == DeviceConnectionStatus.connected &&
             now.difference(d.lastActive).inSeconds > 10) {
-          _devices[id] = d.copyWith(status: DeviceConnectionStatus.offline);
+          if (d.isPaired) {
+            _devices[id] = d.copyWith(status: DeviceConnectionStatus.offline);
+          } else {
+            _devices.remove(id);
+          }
           changed = true;
         }
       }
