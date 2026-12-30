@@ -55,6 +55,7 @@ class DatabaseService {
             is_trusted INTEGER NOT NULL DEFAULT 0,
             clipboard_allowed INTEGER NOT NULL DEFAULT 1,
             is_whitelisted INTEGER NOT NULL DEFAULT 0,
+            brand TEXT NOT NULL DEFAULT '',
             pairing_token_hash TEXT
           )
         ''');
@@ -95,6 +96,11 @@ class DatabaseService {
         try {
           await db.execute(
             'ALTER TABLE devices ADD COLUMN is_whitelisted INTEGER NOT NULL DEFAULT 0',
+          );
+        } catch (_) {}
+        try {
+          await db.execute(
+            "ALTER TABLE devices ADD COLUMN brand TEXT NOT NULL DEFAULT ''",
           );
         } catch (_) {}
       },
@@ -158,6 +164,10 @@ class DatabaseService {
 
   Future<void> deleteHistory(String id) async {
     await db.delete('transfer_history', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> clearAllHistory() async {
+    await db.delete('transfer_history');
   }
 
   // Settings

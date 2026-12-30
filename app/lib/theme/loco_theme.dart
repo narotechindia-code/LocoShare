@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../models/models.dart';
 
 class LocoColors {
   static const Color primaryYellow = Color(0xFFFFD54F);
@@ -35,53 +36,149 @@ class LocoColors {
     Color(0xFF69D2A8), // Mint Green
     Color(0xFFFF8A65), // Warm Coral
     Color(0xFFB39DDB), // Soft Lavender
+    Color(0xFFBD93F9), // Dracula Purple
+    Color(0xFFFF79C6), // Dracula Pink
+    Color(0xFF50FA7B), // Dracula Green
   ];
 }
 
+class _Palette {
+  final Color bg;
+  final Color card;
+  final Color inputFill;
+  final Color border;
+  final Color text;
+  final Color subText;
+  final bool isDark;
+  const _Palette({
+    required this.bg,
+    required this.card,
+    required this.inputFill,
+    required this.border,
+    required this.text,
+    required this.subText,
+    required this.isDark,
+  });
+}
+
 class LocoTheme {
-  static ThemeData light(Color accent) {
-    final softAccent = Color.lerp(accent, Colors.white, 0.72)!;
+  static _Palette paletteFor(LocoThemePreset preset) {
+    return switch (preset) {
+      LocoThemePreset.snowWhite => const _Palette(
+          bg: Color(0xFFF8F9FA),
+          card: Color(0xFFFFFFFF),
+          inputFill: Color(0xFFFFFFFF),
+          border: Color(0xFFE5E7EB),
+          text: Color(0xFF111827),
+          subText: Color(0xFF6B7280),
+          isDark: false,
+        ),
+      LocoThemePreset.goldenWhite => const _Palette(
+          bg: Color(0xFFFFFDF4),
+          card: Color(0xFFFFFFFF),
+          inputFill: Color(0xFFFFFBF0),
+          border: Color(0xFFEAE3CF),
+          text: Color(0xFF1B1914),
+          subText: Color(0xFF6E6857),
+          isDark: false,
+        ),
+      LocoThemePreset.mildWhite => const _Palette(
+          bg: Color(0xFFF2F0EA),
+          card: Color(0xFFFAF9F5),
+          inputFill: Color(0xFFFAF9F5),
+          border: Color(0xFFDFDCD3),
+          text: Color(0xFF1F1F1D),
+          subText: Color(0xFF6A6862),
+          isDark: false,
+        ),
+      LocoThemePreset.githubDark => const _Palette(
+          bg: Color(0xFF0D1117),
+          card: Color(0xFF161B22),
+          inputFill: Color(0xFF0D1117),
+          border: Color(0xFF30363D),
+          text: Color(0xFFF0F6FC),
+          subText: Color(0xFF8B949E),
+          isDark: true,
+        ),
+      LocoThemePreset.pureDark => const _Palette(
+          bg: Color(0xFF000000),
+          card: Color(0xFF0E0E11),
+          inputFill: Color(0xFF141418),
+          border: Color(0xFF232329),
+          text: Color(0xFFFFFFFF),
+          subText: Color(0xFFA1A1AA),
+          isDark: true,
+        ),
+      LocoThemePreset.draculaDark => const _Palette(
+          bg: Color(0xFF282A36),
+          card: Color(0xFF343746),
+          inputFill: Color(0xFF21222C),
+          border: Color(0xFF44475A),
+          text: Color(0xFFF8F8F2),
+          subText: Color(0xFFBD93F9),
+          isDark: true,
+        ),
+    };
+  }
+
+  static ThemeData build(LocoThemePreset preset, Color accent) {
+    final pal = paletteFor(preset);
+    final onAccent = ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF171717);
+    final softAccent = pal.isDark
+        ? Color.lerp(accent, pal.card, 0.78)!
+        : Color.lerp(accent, Colors.white, 0.78)!;
+    final snackBg = pal.isDark ? const Color(0xFF2A2D36) : const Color(0xFF1E2025);
+
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: pal.isDark ? Brightness.dark : Brightness.light,
       fontFamily: 'CalSans',
-      scaffoldBackgroundColor: LocoColors.warmBackground,
-      colorScheme: ColorScheme.light(
+      scaffoldBackgroundColor: pal.bg,
+      colorScheme: (pal.isDark ? ColorScheme.dark : ColorScheme.light)(
         primary: accent,
-        onPrimary: LocoColors.mainText,
+        onPrimary: onAccent,
         secondary: softAccent,
-        onSecondary: LocoColors.mainText,
-        surface: LocoColors.cardBackground,
-        onSurface: LocoColors.mainText,
+        onSecondary: pal.text,
+        surface: pal.card,
+        onSurface: pal.text,
         error: LocoColors.error,
-        outline: LocoColors.borders,
+        outline: pal.border,
       ),
       cardTheme: CardThemeData(
-        color: LocoColors.cardBackground,
+        color: pal.card,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: LocoColors.borders, width: 1),
+          side: BorderSide(color: pal.border, width: 1),
         ),
         margin: EdgeInsets.zero,
       ),
-      dividerColor: LocoColors.borders,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: LocoColors.warmBackground,
-        foregroundColor: LocoColors.mainText,
+      dividerColor: pal.border,
+      appBarTheme: AppBarTheme(
+        backgroundColor: pal.bg,
+        foregroundColor: pal.text,
         elevation: 0,
         scrolledUnderElevation: 0,
       ),
-      textTheme: _textTheme(LocoColors.mainText, LocoColors.secondaryText),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: snackBg,
+        contentTextStyle: const TextStyle(fontFamily: 'CalSans', color: Colors.white),
+        behavior: SnackBarBehavior.floating,
+        showCloseIcon: true,
+        closeIconColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      textTheme: _textTheme(pal.text, pal.subText),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: accent,
-          foregroundColor: LocoColors.mainText,
+          foregroundColor: onAccent,
           elevation: 0,
+          minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(
             fontFamily: 'CalSans',
             fontSize: 15,
@@ -91,12 +188,11 @@ class LocoTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: LocoColors.mainText,
-          side: const BorderSide(color: LocoColors.borders),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
+          foregroundColor: pal.text,
+          side: BorderSide(color: pal.border),
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(
             fontFamily: 'CalSans',
             fontSize: 14,
@@ -104,16 +200,22 @@ class LocoTheme {
           ),
         ),
       ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: LocoColors.cardBackground,
+        fillColor: pal.inputFill,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: LocoColors.borders),
+          borderSide: BorderSide(color: pal.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: LocoColors.borders),
+          borderSide: BorderSide(color: pal.border),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -124,90 +226,8 @@ class LocoTheme {
     );
   }
 
-  static ThemeData dark(Color accent) {
-    final softAccent = Color.lerp(accent, LocoColors.darkCard, 0.82)!;
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      fontFamily: 'CalSans',
-      scaffoldBackgroundColor: LocoColors.darkBackground,
-      colorScheme: ColorScheme.dark(
-        primary: accent,
-        onPrimary: LocoColors.mainText,
-        secondary: softAccent,
-        onSecondary: LocoColors.darkText,
-        surface: LocoColors.darkCard,
-        onSurface: LocoColors.darkText,
-        error: LocoColors.error,
-        outline: LocoColors.darkBorder,
-      ),
-      cardTheme: CardThemeData(
-        color: LocoColors.darkCard,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: LocoColors.darkBorder, width: 1),
-        ),
-        margin: EdgeInsets.zero,
-      ),
-      dividerColor: LocoColors.darkBorder,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: LocoColors.darkBackground,
-        foregroundColor: LocoColors.darkText,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-      ),
-      textTheme: _textTheme(LocoColors.darkText, LocoColors.darkSecondaryText),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: accent,
-          foregroundColor: LocoColors.mainText,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(
-            fontFamily: 'CalSans',
-            fontSize: 15,
-            fontWeight: FontWeight.w400,
-          ),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: LocoColors.darkText,
-          side: const BorderSide(color: LocoColors.darkBorder),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(
-            fontFamily: 'CalSans',
-            fontSize: 14,
-            fontWeight: FontWeight.w400,
-          ),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: LocoColors.darkSurface,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: LocoColors.darkBorder),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: LocoColors.darkBorder),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: accent, width: 1.8),
-        ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
-    );
-  }
+  static ThemeData light(Color accent) => build(LocoThemePreset.goldenWhite, accent);
+  static ThemeData dark(Color accent) => build(LocoThemePreset.githubDark, accent);
 
   static TextTheme _textTheme(Color primary, Color secondary) {
     return TextTheme(

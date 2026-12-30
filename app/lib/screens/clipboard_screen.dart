@@ -98,7 +98,6 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
     final enabled = state.settings.clipboardSyncEnabled &&
         state.settings.clipboardPermissionGranted;
     final paused = state.settings.clipboardPaused;
-    final paired = state.connectedDevices.where((d) => d.isPaired).toList();
 
     return Align(
       alignment: Alignment.topCenter,
@@ -147,7 +146,7 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
                             ),
                             Text(
                               enabled
-                                  ? 'Explicit user permission granted'
+                                  ? 'Explicit user permission granted • ${state.clipboardStatusText}'
                                   : 'Requires explicit user permission to enable',
                               style: Theme.of(context).textTheme.bodyMedium,
                             ),
@@ -200,12 +199,12 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
           // Per-device permissions
           Text('Device Clipboard Permissions', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          if (paired.isEmpty)
+          if (state.devices.isEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'No paired devices yet. Pair a device to control clipboard sharing per device.',
+                  'No devices discovered yet. Connect a device on the same network.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
@@ -214,19 +213,19 @@ class _ClipboardScreenState extends State<ClipboardScreen> {
             Card(
               child: Column(
                 children: [
-                  for (var i = 0; i < paired.length; i++) ...[
+                  for (var i = 0; i < state.devices.length; i++) ...[
                     SwitchListTile(
                       secondary: Icon(
-                        deviceTypeIcon(paired[i].deviceType, paired[i].platform),
+                        deviceTypeIcon(state.devices[i].deviceType, state.devices[i].platform),
                       ),
-                      title: Text(paired[i].name),
-                      subtitle: Text(paired[i].isOnline ? 'Online' : 'Offline'),
-                      value: paired[i].clipboardAllowed,
+                      title: Text(state.devices[i].name),
+                      subtitle: Text(state.devices[i].isOnline ? 'Online' : 'Offline'),
+                      value: state.devices[i].clipboardAllowed,
                       onChanged: enabled
-                          ? (v) => state.toggleDeviceClipboardAllowed(paired[i].id, v)
+                          ? (v) => state.toggleDeviceClipboardAllowed(state.devices[i].id, v)
                           : null,
                     ),
-                    if (i < paired.length - 1) const Divider(height: 1),
+                    if (i < state.devices.length - 1) const Divider(height: 1),
                   ],
                 ],
               ),

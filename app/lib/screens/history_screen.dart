@@ -1,13 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/in_app_file_viewer.dart';
+import 'transfer_status_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -58,12 +57,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _openFolder(String filePath) async {
-    final dir = p.dirname(filePath);
-    if (Platform.isWindows) {
-      await Process.run('explorer.exe', [dir]);
-    } else {
-      await OpenFilex.open(dir);
-    }
+    await context.read<AppState>().openFolder(filePath);
   }
 
   @override
@@ -81,7 +75,47 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('History', style: Theme.of(context).textTheme.headlineMedium),
+          Row(
+            children: [
+              Expanded(
+                child: Text('History', style: Theme.of(context).textTheme.headlineMedium),
+              ),
+              if (state.history.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                        title: const Text('Clear Transfer History?'),
+                        content: const Text(
+                          'This removes all history records from LocoShare. Your downloaded files will not be deleted.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('Cancel'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: LocoColors.error,
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('Clear All'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm == true) {
+                      await state.clearAllHistory();
+                    }
+                  },
+                  icon: const Icon(Icons.delete_sweep_rounded, size: 18, color: LocoColors.error),
+                  label: const Text('Clear History', style: TextStyle(color: LocoColors.error)),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -117,11 +151,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       final isOk = r.status == TransferStatus.completed;
                       return Card(
                         child: ListTile(
-                          onTap: () => showInAppFileViewer(
+                          onTap: () => TransferStatusScreen.open(
                             context,
-                            filePath: r.filePath,
-                            fileName: r.fileName,
-                            fileSize: r.fileSize,
+                            transferId: r.id,
+                            fallbackRecord: r,
                           ),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,

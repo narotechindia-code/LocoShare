@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://locoshare.narotech.in/sitemap.xml

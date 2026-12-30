@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
-import '../theme/loco_theme.dart';
 import '../widgets/common_widgets.dart';
 
 class LoadingScreen extends StatefulWidget {
   final String statusText;
-  const LoadingScreen({super.key, this.statusText = 'Starting LocoShare...'});
+  final bool isExiting;
+  const LoadingScreen({
+    super.key,
+    this.statusText = 'Starting LocoShare...',
+    this.isExiting = false,
+  });
 
   @override
   State<LoadingScreen> createState() => _LoadingScreenState();
@@ -39,14 +43,13 @@ class _LoadingScreenState extends State<LoadingScreen>
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     final soft = Theme.of(context).colorScheme.secondary;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
       body: Container(
         width: double.infinity,
         height: double.infinity,
         decoration: BoxDecoration(
-          color: isDark ? LocoColors.darkBackground : LocoColors.warmBackground,
+          color: Theme.of(context).scaffoldBackgroundColor,
         ),
         child: Center(
           child: FadeTransition(

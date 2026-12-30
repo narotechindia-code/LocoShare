@@ -1,7 +1,7 @@
 name: locoshare
 description: "LocoShare by Narotech India — Cross-Device File Sharing and Synchronization."
 publish_to: 'none'
-version: 26.11.12+2
+version: 26.12.30+9
 
 environment:
   sdk: ^3.11.0
@@ -35,6 +35,9 @@ dependencies:
   video_player: ^2.9.2
   video_player_win: ^3.1.1
   audioplayers: ^6.1.0
+  win32: ^5.5.0
+  image: ^4.3.0
+  flutter_svg: ^2.3.0
 
 dev_dependencies:
   flutter_test:
@@ -45,6 +48,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/brands/
   fonts:
     - family: CalSans
       fonts:

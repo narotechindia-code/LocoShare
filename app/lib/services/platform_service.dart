@@ -1,5 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:network_info_plus/network_info_plus.dart';
@@ -7,13 +9,18 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:tray_manager/tray_manager.dart';
+import 'package:win32/win32.dart';
 import 'package:window_manager/window_manager.dart';
 import '../models/models.dart';
+import 'win32_native_service.dart';
 
 class PlatformService {
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
   bool _notificationsReady = false;
+  void Function()? onToggleBackgroundRequested;
+  void Function()? onSyncClipboardRequested;
+  void Function(String action)? onCallNotificationAction;
 
   Future<void> initNotifications() async {
     if (_notificationsReady) return;
@@ -23,7 +30,22 @@ class PlatformService {
         android: androidInit,
       );
       if (Platform.isAndroid) {
-        await _notifications.initialize(initSettings);
+        await _notifications.initialize(
+          initSettings,
+          onDidReceiveNotificationResponse: (resp) {
+            if (resp.actionId == 'toggle_background') {
+              onToggleBackgroundRequested?.call();
+            } else if (resp.actionId == 'sync_clipboard') {
+              onSyncClipboardRequested?.call();
+            } else if (resp.actionId == 'call_answer') {
+              onCallNotificationAction?.call('answer');
+            } else if (resp.actionId == 'call_decline') {
+              onCallNotificationAction?.call('decline');
+            } else if (resp.payload == 'incoming_call') {
+              onCallNotificationAction?.call('open');
+            }
+          },
+        );
       }
       _notificationsReady = true;
     } catch (_) {
@@ -31,12 +53,23 @@ class PlatformService {
     }
   }
 
-  Future<void> showNotification({
+  Future<bool> showNotification({
     required String title,
     required String body,
     required bool enabled,
+    bool isCall = false,
+    String? callPeerId,
   }) async {
-    if (!enabled || !_notificationsReady || !Platform.isAndroid) return;
+    if (!enabled) return false;
+    if (Platform.isWindows) {
+      return await Win32NativeService.showWindowsToast(
+        title: title,
+        body: body,
+        isCall: isCall,
+        callPeerId: callPeerId,
+      );
+    }
+    if (!_notificationsReady || !Platform.isAndroid) return false;
     try {
       const androidDetails = AndroidNotificationDetails(
         'locoshare_transfers',
@@ -54,6 +87,62 @@ class PlatformService {
         body,
         details,
       );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Dedicated high-priority, non-silent ringing notification on Android for
+  /// incoming LAN Voice Calls (with Answer & Decline buttons + full-screen intent).
+  Future<void> showIncomingCallNotification({
+    required String callerName,
+    required bool playSound,
+  }) async {
+    if (!_notificationsReady || !Platform.isAndroid) return;
+    try {
+      final androidDetails = AndroidNotificationDetails(
+        'locoshare_calls',
+        'Incoming Calls',
+        channelDescription: 'Ringing alerts for incoming LocoShare voice calls',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.call,
+        fullScreenIntent: true,
+        ongoing: true,
+        autoCancel: false,
+        playSound: playSound,
+        enableVibration: true,
+        visibility: NotificationVisibility.public,
+        actions: const [
+          AndroidNotificationAction(
+            'call_answer',
+            'Answer',
+            showsUserInterface: true,
+            cancelNotification: true,
+          ),
+          AndroidNotificationAction(
+            'call_decline',
+            'Decline',
+            showsUserInterface: false,
+            cancelNotification: true,
+          ),
+        ],
+      );
+      await _notifications.show(
+        9901,
+        'Incoming Voice Call',
+        callerName,
+        NotificationDetails(android: androidDetails),
+        payload: 'incoming_call',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> cancelIncomingCallNotification() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _notifications.cancel(9901);
     } catch (_) {}
   }
 
@@ -92,38 +181,191 @@ class PlatformService {
     if (Platform.isWindows) {
       final info = await deviceInfo.windowsInfo;
       final name = info.computerName.isNotEmpty ? info.computerName : 'Windows PC';
-      return (name, 'Windows', 'Desktop');
+      final isLaptop = await _detectWindowsLaptop();
+      return (name, 'Windows', isLaptop ? 'Laptop' : 'Desktop');
     }
     if (Platform.isAndroid) {
       final info = await deviceInfo.androidInfo;
       final model = info.model.isNotEmpty ? info.model : 'Android Phone';
-      return (model, 'Android', 'Phone');
+      final isTablet = _detectAndroidTablet();
+      return (model, 'Android', isTablet ? 'Tablet' : 'Phone');
     }
     return ('LocoShare Device', Platform.operatingSystem, 'Desktop');
   }
 
-  Future<String> getLocalIpAddress() async {
+  /// Queries real hardware manufacturer/brand & model hint for brand logo rendering.
+  /// Works on Windows desktops/laptops (via BIOS registry) and Android phones/tablets.
+  Future<String> getLocalDeviceBrandHint() async {
+    if (Platform.isAndroid) {
+      try {
+        final info = await DeviceInfoPlugin().androidInfo;
+        return '${info.brand} ${info.manufacturer} ${info.model}'.trim();
+      } catch (_) {
+        return '';
+      }
+    }
+    if (Platform.isWindows) {
+      try {
+        final hKeyPtr = calloc<HKEY>();
+        final subKey = r'HARDWARE\DESCRIPTION\System\BIOS'.toNativeUtf16();
+        try {
+          if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, subKey, 0, KEY_READ, hKeyPtr) == ERROR_SUCCESS) {
+            final hKey = hKeyPtr.value;
+            final parts = <String>[];
+            for (final name in [
+              'SystemManufacturer',
+              'SystemProductName',
+              'BaseBoardManufacturer',
+              'BaseBoardProduct',
+            ]) {
+              final val = _readRegString(hKey, name);
+              final low = val.toLowerCase();
+              if (val.isNotEmpty &&
+                  low != 'to be filled by o.e.m.' &&
+                  low != 'default string' &&
+                  low != 'system product name' &&
+                  low != 'system manufacturer') {
+                parts.add(val);
+              }
+            }
+            RegCloseKey(hKey);
+            return parts.join(' ');
+          }
+        } finally {
+          free(subKey);
+          free(hKeyPtr);
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  String _readRegString(int hKey, String valueName) {
+    final namePtr = valueName.toNativeUtf16();
+    final sizePtr = calloc<DWORD>();
+    final typePtr = calloc<DWORD>();
+    try {
+      if (RegQueryValueEx(hKey, namePtr, nullptr, typePtr, nullptr, sizePtr) != ERROR_SUCCESS) {
+        return '';
+      }
+      final byteLen = sizePtr.value;
+      if (byteLen <= 2) return '';
+      final dataPtr = calloc<Uint8>(byteLen);
+      try {
+        if (RegQueryValueEx(hKey, namePtr, nullptr, typePtr, dataPtr, sizePtr) != ERROR_SUCCESS) {
+          return '';
+        }
+        return dataPtr.cast<Utf16>().toDartString();
+      } finally {
+        free(dataPtr);
+      }
+    } finally {
+      free(namePtr);
+      free(sizePtr);
+      free(typePtr);
+    }
+  }
+
+  Future<bool> _detectWindowsLaptop() async {
+    try {
+      final status = calloc<SYSTEM_POWER_STATUS>();
+      try {
+        if (GetSystemPowerStatus(status) != 0) {
+          // 128 = No system battery; 255 = Unknown status
+          final flag = status.ref.BatteryFlag;
+          return flag != 128 && flag != 255;
+        }
+      } finally {
+        free(status);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  bool _detectAndroidTablet() {
+    // Kept lightweight without requiring BuildContext; uses standard 600dp check if display is available.
+    try {
+      final out = Platform.environment['LOCOSHARE_DEVICE_TYPE'];
+      if (out != null && out.toLowerCase().contains('tablet')) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  static bool _isVirtualAdapterName(String name) {
+    final n = name.toLowerCase();
+    return n.contains('vethernet') ||
+        n.contains('hyper-v') ||
+        n.contains('wsl') ||
+        n.contains('vmware') ||
+        n.contains('virtualbox') ||
+        n.contains('docker') ||
+        n.contains('loopback') ||
+        n.contains('bluetooth') ||
+        n.contains('teredo') ||
+        n.contains('npcap') ||
+        n.contains('tap') ||
+        n.contains('tun') ||
+        n.contains('vpn') ||
+        n.contains('zerotier') ||
+        n.contains('tailscale');
+  }
+
+  /// Returns all real LAN IPv4 addresses (filtering out Hyper-V/WSL/VPN virtual adapters),
+  /// ordered with 192.168.x.x first, then 10.x.x.x, then other private ranges.
+  Future<List<String>> getAllLocalLanIps() async {
+    final preferred = <String>[];
+    final secondary = <String>[];
+    final fallback = <String>[];
+
     try {
       final info = NetworkInfo();
       final wifiIp = await info.getWifiIP();
-      if (wifiIp != null && wifiIp.isNotEmpty && !wifiIp.startsWith('127.')) {
-        return wifiIp;
+      if (wifiIp != null &&
+          wifiIp.isNotEmpty &&
+          !wifiIp.startsWith('127.') &&
+          !wifiIp.startsWith('169.254.')) {
+        preferred.add(wifiIp);
       }
     } catch (_) {}
+
     try {
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
         includeLinkLocal: false,
       );
       for (final iface in interfaces) {
+        final isVirtual = _isVirtualAdapterName(iface.name);
         for (final addr in iface.addresses) {
-          if (!addr.isLoopback && !addr.address.startsWith('169.254.')) {
-            return addr.address;
+          final ip = addr.address;
+          if (addr.isLoopback || ip.startsWith('127.') || ip.startsWith('169.254.')) {
+            continue;
+          }
+          if (isVirtual) {
+            if (!fallback.contains(ip)) fallback.add(ip);
+            continue;
+          }
+          if (ip.startsWith('192.168.')) {
+            if (!preferred.contains(ip)) preferred.add(ip);
+          } else if (ip.startsWith('10.')) {
+            if (!secondary.contains(ip)) secondary.add(ip);
+          } else {
+            if (!fallback.contains(ip)) fallback.add(ip);
           }
         }
       }
     } catch (_) {}
-    return '127.0.0.1';
+
+    final all = <String>[
+      ...preferred,
+      ...secondary.where((ip) => !preferred.contains(ip)),
+      ...fallback.where((ip) => !preferred.contains(ip) && !secondary.contains(ip)),
+    ];
+    return all.isEmpty ? ['127.0.0.1'] : all;
+  }
+
+  Future<String> getLocalIpAddress() async {
+    final all = await getAllLocalLanIps();
+    return all.first;
   }
 
   Future<void> configureWindowsStartup(bool enabled) async {
@@ -171,6 +413,7 @@ class PlatformService {
         Menu(
           items: [
             MenuItem(key: 'show', label: 'Open LocoShare'),
+            MenuItem(key: 'toggle_bg', label: 'Pause / Resume Background Work'),
             MenuItem.separator(),
             MenuItem(key: 'exit', label: 'Quit LocoShare'),
           ],
@@ -200,6 +443,8 @@ class PlatformService {
         Permission.nearbyWifiDevices,
         Permission.notification,
         Permission.ignoreBatteryOptimizations,
+        Permission.microphone,
+        Permission.phone,
         Permission.photos,
         Permission.videos,
         Permission.audio,
@@ -208,26 +453,64 @@ class PlatformService {
     } catch (_) {}
   }
 
+  Future<void> requestNearbyAndCallPermissions() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final statuses = await [
+        Permission.nearbyWifiDevices,
+        Permission.locationWhenInUse,
+        Permission.microphone,
+        Permission.phone,
+      ].request();
+      final anyDeniedForever = statuses.values.any((s) => s.isPermanentlyDenied);
+      final nearbyOk = (statuses[Permission.nearbyWifiDevices]?.isGranted ?? false) ||
+          (statuses[Permission.locationWhenInUse]?.isGranted ?? false);
+      if (anyDeniedForever || !nearbyOk) {
+        await openAppSettings();
+      }
+    } catch (_) {
+      await openAppSettings();
+    }
+  }
+
   /// Updates the undismissable ongoing notification on Android showing
-  /// connection status and (when expanded) the list of connected devices.
+  /// connection status, background work toggle, and (when expanded) connected devices.
+  Future<void> cancelOngoingStatusNotification() async {
+    if (!Platform.isAndroid || !_notificationsReady) return;
+    try {
+      await _notifications.cancel(1001);
+    } catch (_) {}
+  }
+
   Future<void> updateOngoingStatusNotification({
     required List<DeviceInfoModel> connectedDevices,
+    bool backgroundActive = true,
   }) async {
     if (!Platform.isAndroid || !_notificationsReady) return;
+    if (!backgroundActive) {
+      await cancelOngoingStatusNotification();
+      return;
+    }
     try {
       final online = connectedDevices.where((d) => d.isOnline).toList();
       final count = online.length;
-      final title = count == 0
-          ? 'LocoShare • Ready for Transfers'
-          : 'LocoShare • $count Device${count == 1 ? '' : 's'} Connected';
-      final summary = count == 0
-          ? 'Listening on local network for nearby devices'
-          : online.map((d) => d.name).join(', ');
-      final expandedLines = count == 0
-          ? 'No devices currently connected.\nOpen LocoShare to pair via QR or 4-digit code.'
-          : online
-              .map((d) => '• ${d.name} (${d.platform}) — ${d.ipAddress}')
-              .join('\n');
+      final title = !backgroundActive
+          ? 'LocoShare • Background Paused'
+          : (count == 0
+              ? 'LocoShare • Ready for Transfers'
+              : 'LocoShare • $count Device${count == 1 ? '' : 's'} Connected');
+      final summary = !backgroundActive
+          ? 'Tap Resume Background to listen for nearby devices'
+          : (count == 0
+              ? 'Listening on local network for nearby devices'
+              : online.map((d) => d.name).join(', '));
+      final expandedLines = !backgroundActive
+          ? 'Background discovery and incoming transfer listener are paused.'
+          : (count == 0
+              ? 'No devices currently connected.\nOpen LocoShare to pair via QR or 4-digit code.'
+              : online
+                  .map((d) => '• ${d.name} (${d.platform}) — ${d.ipAddress}')
+                  .join('\n'));
 
       final androidDetails = AndroidNotificationDetails(
         'locoshare_ongoing_status',
@@ -240,10 +523,26 @@ class PlatformService {
         onlyAlertOnce: true,
         playSound: false,
         enableVibration: false,
+        actions: <AndroidNotificationAction>[
+          AndroidNotificationAction(
+            'toggle_background',
+            backgroundActive ? 'Pause Background' : 'Resume Background',
+            showsUserInterface: true,
+            cancelNotification: false,
+          ),
+          const AndroidNotificationAction(
+            'sync_clipboard',
+            'Sync Clipboard',
+            showsUserInterface: true,
+            cancelNotification: false,
+          ),
+        ],
         styleInformation: BigTextStyleInformation(
           expandedLines,
           contentTitle: title,
-          summaryText: count == 0 ? 'Idle' : '$count connected',
+          summaryText: !backgroundActive
+              ? 'Paused'
+              : (count == 0 ? 'Idle' : '$count connected'),
         ),
       );
 

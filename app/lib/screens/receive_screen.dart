@@ -43,15 +43,26 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       return;
     }
 
+    bool handled = false;
+    final scannerCtrl = MobileScannerController(
+      detectionSpeed: DetectionSpeed.noDuplicates,
+    );
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (ctx) => Scaffold(
           appBar: AppBar(title: const Text('Scan LocoShare QR')),
           body: MobileScanner(
+            controller: scannerCtrl,
             onDetect: (capture) async {
+              if (handled) return;
               final raw = capture.barcodes.firstOrNull?.rawValue;
-              if (raw == null) return;
-              Navigator.of(ctx).pop();
+              if (raw == null || !raw.contains('"locoshare"')) return;
+              handled = true;
+              await scannerCtrl.stop();
+              if (!ctx.mounted) return;
+              if (Navigator.of(ctx).canPop()) {
+                Navigator.of(ctx).pop();
+              }
               try {
                 final paired = await state.connectFromQrPayload(raw);
                 if (context.mounted) {
@@ -77,6 +88,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         ),
       ),
     );
+    await scannerCtrl.dispose();
   }
 
   @override

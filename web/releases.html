@@ -1,27 +1,52 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" oncontextmenu="return false">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Releases — LocoShare by Narotech India</title>
-  <meta name="description" content="Download the latest Windows and Android releases of LocoShare." />
+  <title>Releases | LocoShare</title>
+  <meta name="description" content="Download official Windows and Android releases of LocoShare by Narotech Studio." />
+  <link rel="canonical" href="https://locoshare.narotech.in/releases" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css?v=261227b" />
 </head>
 <body class="releases-body">
 
+  <!-- Pure-CSS Wave Wipe Full-Screen Loader -->
+  <div class="wave-loader" aria-hidden="true">
+    <img src="assets/logo.png" alt="" width="84" height="84" class="wave-loader-logo" />
+    <span class="wave-loader-text">LocoShare</span>
+    <svg class="wave-loader-edge" viewBox="0 0 1440 80" preserveAspectRatio="none">
+      <path d="M0,0 L1440,0 L1440,28 C1220,90 960,-10 720,42 C480,92 220,6 0,48 Z" fill="#FFD54F" />
+    </svg>
+  </div>
+
   <header class="nav-wrapper">
-    <nav class="nav-pill">
-      <a href="index.html" class="nav-brand">
-        <img src="assets/logo.png" alt="LocoShare Logo" class="nav-logo" />
+    <nav class="nav-pill" aria-label="Primary navigation">
+      <a href="/" class="nav-brand">
+        <img src="assets/logo.png" alt="LocoShare Logo" width="26" height="26" class="nav-logo" />
         <span>LocoShare</span>
       </a>
       <div class="nav-links">
-        <a href="index.html" class="nav-link">Home</a>
-        <a href="releases.html" class="nav-link active">Releases</a>
-        <a href="index.html#downloads" class="nav-cta">
+        <a href="/" class="nav-link hide-mobile">Home</a>
+        <a href="/releases" class="nav-link active hide-mobile">Releases</a>
+        <a href="/#downloads" class="nav-cta">
           <span>Download</span>
         </a>
+        <details class="mobile-menu">
+          <summary aria-label="Open navigation menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="4" y1="7" x2="20" y2="7" />
+              <line x1="4" y1="12" x2="20" y2="12" />
+              <line x1="4" y1="17" x2="20" y2="17" />
+            </svg>
+          </summary>
+          <div class="mobile-menu-panel">
+            <a href="/">Home</a>
+            <a href="/releases">Releases</a>
+            <a href="/#downloads">Download</a>
+          </div>
+        </details>
       </div>
     </nav>
   </header>
@@ -30,35 +55,69 @@
     <div class="releases-header">
       <div class="hero-badge">
         <span class="dot dot-green"></span>
-        <span>Synced with GitHub Releases</span>
+        <span>Official Distribution</span>
       </div>
       <h1 class="releases-title">LocoShare Releases</h1>
       <p class="releases-subtitle">
-        Official Windows x64 Installers, Portable ZIPs, and Android APKs. Automatically updated from GitHub.
+        Official Windows x64 Installers, Portable ZIPs, and Android APKs.
       </p>
     </div>
 
     <section id="releases-list" class="releases-list">
-      <div class="release-empty">Loading latest releases from GitHub...</div>
+      <!--SSR_RELEASES-->
+      <article class="release-card">
+        <div class="release-head">
+          <div class="release-title-row">
+            <span class="release-tag">Latest</span>
+            <span class="release-latest">Official</span>
+          </div>
+        </div>
+        <h2 class="release-name">LocoShare Official Packages</h2>
+        <div class="release-assets">
+          <a href="https://github.com/narotechindia-code/LocoShare/releases/latest/download/LocoShare-Setup-x64.exe" class="release-asset-btn">
+            <span class="asset-name">LocoShare-Setup-x64.exe</span>
+            <span class="asset-meta">Windows 10 / 11 Installer</span>
+          </a>
+          <a href="https://github.com/narotechindia-code/LocoShare/releases/latest/download/LocoShare-Portable-x64.zip" class="release-asset-btn">
+            <span class="asset-name">LocoShare-Portable-x64.zip</span>
+            <span class="asset-meta">Windows Portable Archive</span>
+          </a>
+          <a href="https://github.com/narotechindia-code/LocoShare/releases/latest/download/LocoShare-Android-Release.apk" class="release-asset-btn">
+            <span class="asset-name">LocoShare-Android-Release.apk</span>
+            <span class="asset-meta">Android 7.0+ Application</span>
+          </a>
+        </div>
+      </article>
+      <!--/SSR_RELEASES-->
     </section>
   </main>
 
   <footer class="footer">
     <div class="footer-inner">
-      <div class="footer-brand">
-        <img src="assets/logo.png" alt="LocoShare" width="22" height="22" />
-        <span>LocoShare by Narotech India</span>
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/narotechindia-code/LocoShare/releases" target="_blank" rel="noopener">
-          View on GitHub
-        </a>
+      <div class="footer-primary">
+        <span>LocoShare - 2026 - By <a href="https://narotech.in" target="_blank" rel="noopener noreferrer">Narotech Studio</a></span>
         <span>•</span>
-        <span data-version-badge>v1.0.0</span>
+        <a href="mailto:contact@narotech.in">contact@narotech.in</a>
+      </div>
+      <div class="footer-socials" aria-label="Narotech Studio social links">
+        <a href="https://x.com/Narotech_in" target="_blank" rel="noopener noreferrer" class="social-link" aria-label="Narotech Studio on X">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+        </a>
+        <a href="https://www.instagram.com/narotech.in" target="_blank" rel="noopener noreferrer" class="social-link" aria-label="Narotech Studio on Instagram">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.75 2h8.5A5.75 5.75 0 0 1 22 7.75v8.5A5.75 5.75 0 0 1 16.25 22h-8.5A5.75 5.75 0 0 1 2 16.25v-8.5A5.75 5.75 0 0 1 7.75 2zm0 2A3.75 3.75 0 0 0 4 7.75v8.5A3.75 3.75 0 0 0 7.75 20h8.5A3.75 3.75 0 0 0 20 16.25v-8.5A3.75 3.75 0 0 0 16.25 4h-8.5zm9.25 1.5a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+        </a>
+        <a href="https://www.threads.com/@narotech.in" target="_blank" rel="noopener noreferrer" class="social-link" aria-label="Narotech Studio on Threads">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.563c-1.108-3.972-3.895-5.993-8.301-6.026-2.976.02-5.176.942-6.647 2.775-1.368 1.703-2.076 4.13-2.104 7.125.028 2.996.736 5.424 2.104 7.127 1.471 1.832 3.671 2.754 6.647 2.774 2.796-.02 4.748-.68 5.966-2.018 1.236-1.358 1.196-3.095.92-4.104-.304-1.112-1.013-1.946-2.047-2.426-.255 1.594-.79 2.854-1.59 3.749-.979 1.094-2.317 1.693-3.978 1.78-1.456.077-2.855-.313-3.841-1.071-1.028-.79-1.63-1.94-1.653-3.153-.04-2.093 1.483-3.998 4.411-4.158 1.195-.065 2.311.08 3.314.43-.073-.746-.283-1.326-.628-1.73-.472-.552-1.225-.838-2.238-.849-.849 0-1.699.261-2.299.94l-1.584-1.375c.935-1.075 2.292-1.663 3.89-1.663 1.646.017 2.942.548 3.854 1.578.842.95 1.298 2.273 1.357 3.938.943.479 1.716 1.132 2.26 1.948.72 1.081 1.055 2.419.95 3.776-.153 1.98-.945 3.635-2.353 4.92-1.593 1.453-3.904 2.205-6.87 2.226z"/></svg>
+        </a>
+        <a href="https://youtube.com/@narotechofc" target="_blank" rel="noopener noreferrer" class="social-link" aria-label="Narotech Studio on YouTube">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+        </a>
+        <a href="https://github.com/narotechindia-code" target="_blank" rel="noopener noreferrer" class="social-link" aria-label="Narotech Studio on GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+        </a>
       </div>
     </div>
   </footer>
 
-  <script src="app.js"></script>
 </body>
 </html>

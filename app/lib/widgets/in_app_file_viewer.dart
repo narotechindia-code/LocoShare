@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:video_player/video_player.dart';
 import '../models/models.dart';
 import '../theme/loco_theme.dart';
@@ -27,7 +28,44 @@ Future<void> showInAppFileViewer(
   required String filePath,
   required String fileName,
   int? fileSize,
-}) {
+}) async {
+  // Documents (PDF, DOC, XLS, PPT, TXT, ZIP, APK, etc.) open natively in the
+  // device's viewer app instead of showing a dead placeholder preview dialog.
+  if (classifyFileKind(fileName) == MediaKind.document) {
+    final file = File(filePath);
+    if (!file.existsSync()) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('File not found on this device.'),
+              backgroundColor: LocoColors.error,
+              duration: Duration(seconds: 4),
+              showCloseIcon: true,
+            ),
+          );
+      }
+      return;
+    }
+    final res = await OpenFilex.open(filePath);
+    if (res.type != ResultType.done && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(res.message.isNotEmpty
+                ? 'Could not open $fileName: ${res.message}'
+                : 'No app installed to open $fileName.'),
+            backgroundColor: LocoColors.error,
+            duration: const Duration(seconds: 4),
+            showCloseIcon: true,
+          ),
+        );
+    }
+    return;
+  }
+
   return showLocoBlurDialog(
     context: context,
     builder: (ctx) => _InAppFileViewerDialog(
@@ -304,7 +342,7 @@ class _InAppFileViewerDialogState extends State<_InAppFileViewerDialog> {
                   ),
                 )
               else
-                // Document: show icon + name only (no external app launch)
+                // Fallback button to open document in system viewer
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
                   child: Column(
@@ -315,6 +353,14 @@ class _InAppFileViewerDialogState extends State<_InAppFileViewerDialog> {
                         widget.fileName,
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: () async {
+                          await OpenFilex.open(widget.filePath);
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: const Text('Open in Default App'),
                       ),
                     ],
                   ),

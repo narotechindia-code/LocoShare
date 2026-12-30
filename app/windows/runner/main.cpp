@@ -1,9 +1,74 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <windows.h>
+
+#include <string>
 
 #include "flutter_window.h"
 #include "utils.h"
+
+namespace {
+
+constexpr wchar_t kLocoShareAumid[] = L"Narotech.LocoShare";
+
+void EnsureStartMenuShortcutWithAumid() {
+  wchar_t exe_path[MAX_PATH] = {};
+  if (::GetModuleFileNameW(nullptr, exe_path, MAX_PATH) == 0) {
+    return;
+  }
+  std::wstring exe_dir(exe_path);
+  const auto last_sep = exe_dir.find_last_of(L"\\/");
+  if (last_sep != std::wstring::npos) {
+    exe_dir = exe_dir.substr(0, last_sep);
+  }
+
+  PWSTR programs_path = nullptr;
+  if (FAILED(::SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr,
+                                    &programs_path))) {
+    return;
+  }
+  std::wstring folder = std::wstring(programs_path) + L"\\LocoShare";
+  ::CoTaskMemFree(programs_path);
+  ::CreateDirectoryW(folder.c_str(), nullptr);
+  std::wstring shortcut_path = folder + L"\\LocoShare.lnk";
+
+  IShellLinkW* shell_link = nullptr;
+  if (FAILED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&shell_link)))) {
+    return;
+  }
+
+  IPersistFile* persist_file = nullptr;
+  if (SUCCEEDED(shell_link->QueryInterface(IID_PPV_ARGS(&persist_file)))) {
+    // Load existing shortcut if present, otherwise initialize a new one.
+    persist_file->Load(shortcut_path.c_str(), STGM_READWRITE);
+    shell_link->SetPath(exe_path);
+    shell_link->SetWorkingDirectory(exe_dir.c_str());
+    shell_link->SetIconLocation(exe_path, 0);
+    shell_link->SetDescription(L"LocoShare by Narotech India");
+
+    IPropertyStore* prop_store = nullptr;
+    if (SUCCEEDED(shell_link->QueryInterface(IID_PPV_ARGS(&prop_store)))) {
+      PROPVARIANT prop_var;
+      ::PropVariantInit(&prop_var);
+      prop_var.vt = VT_LPWSTR;
+      prop_var.pwszVal = const_cast<LPWSTR>(kLocoShareAumid);
+      prop_store->SetValue(PKEY_AppUserModel_ID, prop_var);
+      prop_store->Commit();
+      prop_store->Release();
+    }
+
+    persist_file->Save(shortcut_path.c_str(), TRUE);
+    persist_file->Release();
+  }
+  shell_link->Release();
+}
+
+}  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -16,6 +81,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+  // Required for unpackaged Windows 10/11 desktop Toast notifications.
+  ::SetCurrentProcessExplicitAppUserModelID(kLocoShareAumid);
+  EnsureStartMenuShortcutWithAumid();
 
   flutter::DartProject project(L"data");
 

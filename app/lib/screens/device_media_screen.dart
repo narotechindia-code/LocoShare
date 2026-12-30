@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -40,6 +41,9 @@ class DeviceMediaScreen extends StatefulWidget {
 
 class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
   bool _loading = true;
+  bool _showHiddenSystem = false;
+  String? _loadedCategory;
+  String? _error;
   List<_ScannedFileEntry> _allItems = [];
   String _selectedFolder = 'All';
   MediaSortOption _sortOption = MediaSortOption.newest;
@@ -51,33 +55,48 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
   @override
   void initState() {
     super.initState();
-    _scanDeviceFiles();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scanDeviceFiles();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final cat = context.read<AppState>().mediaBrowserCategory;
+    if (_loadedCategory != null && _loadedCategory != cat) {
+      _scanDeviceFiles();
+    }
   }
 
   Future<List<String>> _candidateDirPaths(String category) async {
     final dirs = <String>[];
     if (Platform.isAndroid) {
-      final roots = switch (category) {
-        'Videos' => [
-            '/storage/emulated/0/Movies',
-            '/storage/emulated/0/DCIM/Camera',
-            '/storage/emulated/0/DCIM',
-            '/storage/emulated/0/Download',
-          ],
-        'Photos' => [
-            '/storage/emulated/0/Pictures',
-            '/storage/emulated/0/DCIM/Camera',
-            '/storage/emulated/0/DCIM',
-            '/storage/emulated/0/Download',
-          ],
-        _ => [
-            '/storage/emulated/0/Download',
-            '/storage/emulated/0/Documents',
-            '/storage/emulated/0/Music',
-          ],
-      };
+      final roots = _showHiddenSystem
+          ? ['/storage/emulated/0']
+          : switch (category) {
+              'Videos' => [
+                  '/storage/emulated/0/Movies',
+                  '/storage/emulated/0/DCIM/Camera',
+                  '/storage/emulated/0/DCIM',
+                  '/storage/emulated/0/Download',
+                ],
+              'Photos' => [
+                  '/storage/emulated/0/Pictures',
+                  '/storage/emulated/0/DCIM/Camera',
+                  '/storage/emulated/0/DCIM',
+                  '/storage/emulated/0/Download',
+                ],
+              _ => [
+                  '/storage/emulated/0/Download',
+                  '/storage/emulated/0/Documents',
+                  '/storage/emulated/0/Music',
+                ],
+            };
       for (final r in roots) {
-        if (Directory(r).existsSync()) dirs.add(r);
+        try {
+          if (Directory(r).existsSync()) dirs.add(r);
+        } catch (_) {}
       }
     } else if (Platform.isWindows) {
       final profile = Platform.environment['USERPROFILE'];
@@ -101,31 +120,104 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
     return dirs;
   }
 
+  static const _mediaChannel = MethodChannel('com.narotech.locoshare/live_media');
+
   Future<void> _scanDeviceFiles() async {
-    setState(() => _loading = true);
     final category = context.read<AppState>().mediaBrowserCategory;
-    final dirPaths = await _candidateDirPaths(category);
+    final includeHidden = _showHiddenSystem;
+    _loadedCategory = category;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
-    final scanned = await Isolate.run(() => _scanInBackground(dirPaths, category));
+    try {
+      // Fast path on Android: query indexed MediaStore SQLite with strict timeout
+      if (Platform.isAndroid) {
+        final msCategory = switch (category) {
+          'Videos' => 'Videos',
+          'Photos' => 'Images',
+          _ => 'Documents',
+        };
+        try {
+          final raw = await _mediaChannel
+              .invokeMethod<List<dynamic>>(
+                'listMediaStoreFiles',
+                {
+                  'category': msCategory,
+                  'limit': 400,
+                  'includeHidden': includeHidden,
+                },
+              )
+              .timeout(const Duration(seconds: 4));
+          if (raw != null && raw.isNotEmpty) {
+            final fastItems = <_ScannedFileEntry>[];
+            for (final r in raw) {
+              if (r is! Map) continue;
+              final path = (r['path'] as String?) ?? '';
+              if (path.isEmpty) continue;
+              final name = (r['name'] as String?) ?? p.basename(path);
+              final ext = (r['ext'] as String?) ??
+                  p.extension(name).replaceFirst('.', '').toLowerCase();
+              final size = (r['size'] as num?)?.toInt() ?? 0;
+              final modMs = (r['modified'] as num?)?.toInt() ?? 0;
+              fastItems.add(_ScannedFileEntry(
+                name: name,
+                path: path,
+                folder: p.basename(p.dirname(path)),
+                size: size,
+                ext: ext,
+                modifiedMs: modMs,
+              ));
+            }
+            if (fastItems.isNotEmpty && mounted) {
+              setState(() {
+                _allItems = fastItems;
+                _selectedFolder = 'All';
+                _loading = false;
+              });
+              return;
+            }
+          }
+        } catch (_) {
+          // Fall back cleanly to direct directory traversal below
+        }
+      }
 
-    if (mounted) {
-      setState(() {
-        _allItems = scanned;
-        _selectedFolder = 'All';
-        _loading = false;
-      });
+      final dirPaths = await _candidateDirPaths(category);
+      final scanned = await Isolate.run(
+        () => _scanInBackground(dirPaths, category, includeHidden),
+      ).timeout(const Duration(seconds: 10));
+
+      if (mounted) {
+        setState(() {
+          _allItems = scanned;
+          _selectedFolder = 'All';
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = 'Could not scan $category: $e';
+          _loading = false;
+        });
+      }
     }
   }
 
   static List<_ScannedFileEntry> _scanInBackground(
     List<String> dirPaths,
     String category,
+    bool includeHidden,
   ) {
     final results = <_ScannedFileEntry>[];
     final seen = <String>{};
+    final visitedDirs = <String>{};
 
     void walk(Directory dir, int depth) {
-      if (depth > 3 || results.length >= 400) return;
+      if (depth > (includeHidden ? 4 : 3) || results.length >= 400) return;
+      if (!visitedDirs.add(dir.path)) return;
       List<FileSystemEntity> children;
       try {
         children = dir.listSync(recursive: false, followLinks: false);
@@ -135,10 +227,11 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
       for (final entity in children) {
         if (results.length >= 400) break;
         final base = p.basename(entity.path);
-        if (base.startsWith('.') ||
-            base == 'Android' ||
-            base == 'cache' ||
-            base == 'node_modules') {
+        if (!includeHidden &&
+            (base.startsWith('.') ||
+                base == 'Android' ||
+                base == 'cache' ||
+                base == 'node_modules')) {
           continue;
         }
         if (entity is Directory) {
@@ -146,11 +239,13 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
         } else if (entity is File) {
           if (seen.contains(entity.path)) continue;
           final ext = p.extension(base).replaceFirst('.', '').toLowerCase();
-          final matches = switch (category) {
-            'Videos' => _videoExts.contains(ext),
-            'Photos' => _photoExts.contains(ext),
-            _ => !_videoExts.contains(ext) && !_photoExts.contains(ext),
-          };
+          final matches = includeHidden && category == 'Files'
+              ? true
+              : switch (category) {
+                  'Videos' => _videoExts.contains(ext),
+                  'Photos' => _photoExts.contains(ext),
+                  _ => !_videoExts.contains(ext) && !_photoExts.contains(ext),
+                };
           if (!matches) continue;
           seen.add(entity.path);
           int size = 0;
@@ -263,6 +358,21 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
                       },
                     ),
                     IconButton(
+                      onPressed: () {
+                        setState(() => _showHiddenSystem = !_showHiddenSystem);
+                        _scanDeviceFiles();
+                      },
+                      icon: Icon(
+                        _showHiddenSystem
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_off_outlined,
+                        color: _showHiddenSystem ? accent : null,
+                      ),
+                      tooltip: _showHiddenSystem
+                          ? 'Showing hidden & system files'
+                          : 'Show hidden & system files',
+                    ),
+                    IconButton(
                       onPressed: _scanDeviceFiles,
                       icon: const Icon(Icons.refresh_rounded),
                       tooltip: 'Rescan device files',
@@ -296,7 +406,25 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
                 Expanded(
                   child: _loading
                       ? const Center(child: CircularProgressIndicator())
-                      : items.isEmpty
+                      : _error != null
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.error_outline_rounded,
+                                      size: 36, color: LocoColors.error),
+                                  const SizedBox(height: 8),
+                                  Text(_error!, textAlign: TextAlign.center),
+                                  const SizedBox(height: 12),
+                                  OutlinedButton.icon(
+                                    onPressed: _scanDeviceFiles,
+                                    icon: const Icon(Icons.refresh_rounded),
+                                    label: const Text('Retry'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : items.isEmpty
                           ? Center(
                               child: Text(
                                 'No $category found in standard device folders.',

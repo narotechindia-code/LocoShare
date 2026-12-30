@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
+import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
 
 class LocoLogo extends StatelessWidget {
@@ -9,12 +10,21 @@ class LocoLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Image.asset(
-      'assets/images/logo.png',
+    return SizedBox(
       width: size,
       height: size,
-      fit: BoxFit.contain,
-      filterQuality: FilterQuality.high,
+      child: ClipRect(
+        child: Transform.scale(
+          scale: 1.26,
+          child: Image.asset(
+            'assets/images/logo.png',
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -251,5 +261,137 @@ class FileCategoryBadge extends StatelessWidget {
       ),
       child: Icon(icon, color: fg, size: size * 0.55),
     );
+  }
+}
+
+/// Shows a phone dialer dialog on PC that places a real call via the connected phone.
+Future<void> showDialPhoneDialog(
+  BuildContext context,
+  AppState state,
+  DeviceInfoModel peer,
+) async {
+  final controller = TextEditingController();
+  bool dialing = false;
+  await showLocoBlurDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Row(
+          children: [
+            const Icon(Icons.call_rounded, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Call via ${peer.name}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Enter a phone number to dial on ${peer.name}:',
+                style: Theme.of(ctx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  hintText: '+91 98765 43210',
+                  prefixIcon: Icon(Icons.dialpad_rounded),
+                ),
+                onSubmitted: (_) async {
+                  if (dialing || controller.text.trim().isEmpty) return;
+                  setState(() => dialing = true);
+                  final ok = await state.dialPhoneViaPeer(peer, controller.text);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(ok ? 'Dialing ${controller.text.trim()} on ${peer.name}...' : 'Could not start call on ${peer.name}.'),
+                        backgroundColor: ok ? LocoColors.success : LocoColors.error,
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: dialing ? null : () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
+            onPressed: dialing
+                ? null
+                : () async {
+                    final numText = controller.text.trim();
+                    if (numText.isEmpty) return;
+                    setState(() => dialing = true);
+                    final ok = await state.dialPhoneViaPeer(peer, numText);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok ? 'Dialing $numText on ${peer.name}...' : 'Could not start call on ${peer.name}.'),
+                          backgroundColor: ok ? LocoColors.success : LocoColors.error,
+                        ),
+                      );
+                    }
+                  },
+            icon: dialing
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.call_rounded, size: 17),
+            label: Text(dialing ? 'Dialing...' : 'Dial'),
+          ),
+        ],
+      ),
+    ),
+  );
+  controller.dispose();
+}
+
+/// Confirms and forgets a paired device without deleting any files.
+Future<void> confirmAndForgetDevice(
+  BuildContext context,
+  AppState state,
+  DeviceInfoModel peer,
+) async {
+  final ok = await showLocoBlurDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text('Forget ${peer.name}?'),
+      content: const Text(
+        'This revokes pairing credentials and removes the device from your paired list. No files on either device will be deleted.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: LocoColors.error, foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Forget Device'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) {
+    await state.forgetDevice(peer.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Forgot ${peer.name}')),
+      );
+    }
   }
 }

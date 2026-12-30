@@ -14,6 +14,47 @@ enum TransferStatus { inProgress, completed, failed, cancelled }
 
 enum AppearanceMode { light, dark, system }
 
+enum LaunchMode { windowed, maximized, minimized }
+
+extension LaunchModeX on LaunchMode {
+  String get label => switch (this) {
+        LaunchMode.windowed => 'Windowed',
+        LaunchMode.maximized => 'Maximized',
+        LaunchMode.minimized => 'Minimized to Taskbar',
+      };
+}
+
+enum LocoThemePreset {
+  snowWhite,
+  goldenWhite,
+  mildWhite,
+  githubDark,
+  pureDark,
+  draculaDark,
+}
+
+extension LocoThemePresetX on LocoThemePreset {
+  String get label => switch (this) {
+        LocoThemePreset.snowWhite => 'Snow White',
+        LocoThemePreset.goldenWhite => 'Golden White',
+        LocoThemePreset.mildWhite => 'Mild White',
+        LocoThemePreset.githubDark => 'GitHub Dark',
+        LocoThemePreset.pureDark => 'Pure Dark',
+        LocoThemePreset.draculaDark => 'Dracula Dark',
+      };
+
+  bool get isDark => switch (this) {
+        LocoThemePreset.snowWhite ||
+        LocoThemePreset.goldenWhite ||
+        LocoThemePreset.mildWhite =>
+          false,
+        LocoThemePreset.githubDark ||
+        LocoThemePreset.pureDark ||
+        LocoThemePreset.draculaDark =>
+          true,
+      };
+}
+
 enum FileConflictAction { ask, rename, skip, replace }
 
 class DeviceInfoModel {
@@ -25,6 +66,7 @@ class DeviceInfoModel {
   final int port;
   final String fingerprint;
   final String discoveryCode;
+  final String brand; // Hardware brand/manufacturer/model hint (e.g. iQOO, vivo, Gigabyte, HP)
   final DeviceConnectionStatus status;
   final DateTime lastActive;
   final String connectionMethod; // LAN Discovery, QR Code, 4-Digit Code, Manual IP
@@ -44,6 +86,7 @@ class DeviceInfoModel {
     required this.port,
     required this.fingerprint,
     this.discoveryCode = '',
+    this.brand = '',
     this.status = DeviceConnectionStatus.offline,
     required this.lastActive,
     this.connectionMethod = 'LAN Discovery',
@@ -65,6 +108,7 @@ class DeviceInfoModel {
     int? port,
     String? fingerprint,
     String? discoveryCode,
+    String? brand,
     DeviceConnectionStatus? status,
     DateTime? lastActive,
     String? connectionMethod,
@@ -84,6 +128,7 @@ class DeviceInfoModel {
       port: port ?? this.port,
       fingerprint: fingerprint ?? this.fingerprint,
       discoveryCode: discoveryCode ?? this.discoveryCode,
+      brand: brand ?? this.brand,
       status: status ?? this.status,
       lastActive: lastActive ?? this.lastActive,
       connectionMethod: connectionMethod ?? this.connectionMethod,
@@ -104,6 +149,7 @@ class DeviceInfoModel {
         'ip_address': ipAddress,
         'port': port,
         'fingerprint': fingerprint,
+        'brand': brand,
         'last_active': lastActive.millisecondsSinceEpoch,
         'connection_method': connectionMethod,
         'last_speed_bps': lastSpeedBps,
@@ -123,6 +169,7 @@ class DeviceInfoModel {
       ipAddress: map['ip_address'] as String,
       port: map['port'] as int,
       fingerprint: map['fingerprint'] as String,
+      brand: (map['brand'] as String?) ?? '',
       status: DeviceConnectionStatus.offline,
       lastActive: DateTime.fromMillisecondsSinceEpoch(map['last_active'] as int),
       connectionMethod: (map['connection_method'] as String?) ?? 'LAN Discovery',
@@ -294,10 +341,85 @@ class ClipboardEntry {
   });
 }
 
+class PhoneNotificationRecord {
+  final String id;
+  final String notifKey;
+  final String peerId;
+  final String peerName;
+  final String pkg;
+  final String appName;
+  final String title;
+  final String body;
+  final String otpCode;
+  final bool canReply;
+  final bool isActive;
+  final DateTime timestamp;
+  final String appIconBase64;
+
+  const PhoneNotificationRecord({
+    required this.id,
+    required this.notifKey,
+    required this.peerId,
+    required this.peerName,
+    this.pkg = '',
+    this.appName = '',
+    required this.title,
+    required this.body,
+    this.otpCode = '',
+    this.canReply = false,
+    this.isActive = true,
+    required this.timestamp,
+    this.appIconBase64 = '',
+  });
+
+  PhoneNotificationRecord copyWith({
+    bool? isActive,
+    String? title,
+    String? body,
+    bool? canReply,
+    String? appIconBase64,
+  }) {
+    return PhoneNotificationRecord(
+      id: id,
+      notifKey: notifKey,
+      peerId: peerId,
+      peerName: peerName,
+      pkg: pkg,
+      appName: appName,
+      title: title ?? this.title,
+      body: body ?? this.body,
+      otpCode: otpCode,
+      canReply: canReply ?? this.canReply,
+      isActive: isActive ?? this.isActive,
+      timestamp: timestamp,
+      appIconBase64: appIconBase64 ?? this.appIconBase64,
+    );
+  }
+}
+
+class ActivePhoneCall {
+  final String peerId;
+  final String peerName;
+  final String number;
+  final String status; // Dialing, Ringing, Active on Phone
+  final DateTime startedAt;
+  final bool isOutgoing;
+
+  const ActivePhoneCall({
+    required this.peerId,
+    required this.peerName,
+    required this.number,
+    required this.status,
+    required this.startedAt,
+    this.isOutgoing = false,
+  });
+}
+
 class AppSettings {
   final String deviceName;
   final int speedLimitBps; // 0 = Unlimited
   final AppearanceMode appearanceMode;
+  final LocoThemePreset themePreset;
   final int accentColorValue;
   final bool clipboardSyncEnabled;
   final bool clipboardPermissionGranted;
@@ -309,12 +431,24 @@ class AppSettings {
   final bool startOnBoot;
   final bool minimizeToTray;
   final bool oneClickShare;
+  final bool showSidePopups;
+  final bool callHandoffEnabled;
+  final bool notificationHandoffEnabled;
+  final int notificationCooldownSeconds;
+  final LaunchMode defaultLaunchMode;
+  final bool callRingtoneEnabled;
+  final int defaultMicIndex;
+  final int defaultSpeakerIndex;
+  final int mirrorTargetFps; // 30, 60, 90, 120
+  final int mirrorMaxResolution; // 480, 720, 1080, 0 (native)
+  final bool mirrorAudioEnabled;
   final String language;
 
   const AppSettings({
     required this.deviceName,
     this.speedLimitBps = 0,
     this.appearanceMode = AppearanceMode.light,
+    this.themePreset = LocoThemePreset.goldenWhite,
     this.accentColorValue = 0xFFFFD54F,
     this.clipboardSyncEnabled = false,
     this.clipboardPermissionGranted = false,
@@ -326,6 +460,17 @@ class AppSettings {
     this.startOnBoot = false,
     this.minimizeToTray = true,
     this.oneClickShare = false,
+    this.showSidePopups = true,
+    this.callHandoffEnabled = true,
+    this.notificationHandoffEnabled = true,
+    this.notificationCooldownSeconds = 0,
+    this.defaultLaunchMode = LaunchMode.windowed,
+    this.callRingtoneEnabled = true,
+    this.defaultMicIndex = -1,
+    this.defaultSpeakerIndex = -1,
+    this.mirrorTargetFps = 60,
+    this.mirrorMaxResolution = 720,
+    this.mirrorAudioEnabled = true,
     this.language = 'English',
   });
 
@@ -335,6 +480,7 @@ class AppSettings {
     String? deviceName,
     int? speedLimitBps,
     AppearanceMode? appearanceMode,
+    LocoThemePreset? themePreset,
     int? accentColorValue,
     bool? clipboardSyncEnabled,
     bool? clipboardPermissionGranted,
@@ -346,12 +492,24 @@ class AppSettings {
     bool? startOnBoot,
     bool? minimizeToTray,
     bool? oneClickShare,
+    bool? showSidePopups,
+    bool? callHandoffEnabled,
+    bool? notificationHandoffEnabled,
+    int? notificationCooldownSeconds,
+    LaunchMode? defaultLaunchMode,
+    bool? callRingtoneEnabled,
+    int? defaultMicIndex,
+    int? defaultSpeakerIndex,
+    int? mirrorTargetFps,
+    int? mirrorMaxResolution,
+    bool? mirrorAudioEnabled,
     String? language,
   }) {
     return AppSettings(
       deviceName: deviceName ?? this.deviceName,
       speedLimitBps: speedLimitBps ?? this.speedLimitBps,
       appearanceMode: appearanceMode ?? this.appearanceMode,
+      themePreset: themePreset ?? this.themePreset,
       accentColorValue: accentColorValue ?? this.accentColorValue,
       clipboardSyncEnabled: clipboardSyncEnabled ?? this.clipboardSyncEnabled,
       clipboardPermissionGranted: clipboardPermissionGranted ?? this.clipboardPermissionGranted,
@@ -363,6 +521,17 @@ class AppSettings {
       startOnBoot: startOnBoot ?? this.startOnBoot,
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       oneClickShare: oneClickShare ?? this.oneClickShare,
+      showSidePopups: showSidePopups ?? this.showSidePopups,
+      callHandoffEnabled: callHandoffEnabled ?? this.callHandoffEnabled,
+      notificationHandoffEnabled: notificationHandoffEnabled ?? this.notificationHandoffEnabled,
+      notificationCooldownSeconds: notificationCooldownSeconds ?? this.notificationCooldownSeconds,
+      defaultLaunchMode: defaultLaunchMode ?? this.defaultLaunchMode,
+      callRingtoneEnabled: callRingtoneEnabled ?? this.callRingtoneEnabled,
+      defaultMicIndex: defaultMicIndex ?? this.defaultMicIndex,
+      defaultSpeakerIndex: defaultSpeakerIndex ?? this.defaultSpeakerIndex,
+      mirrorTargetFps: mirrorTargetFps ?? this.mirrorTargetFps,
+      mirrorMaxResolution: mirrorMaxResolution ?? this.mirrorMaxResolution,
+      mirrorAudioEnabled: mirrorAudioEnabled ?? this.mirrorAudioEnabled,
       language: language ?? this.language,
     );
   }

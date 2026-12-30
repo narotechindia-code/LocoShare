@@ -8,8 +8,10 @@ import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
+import '../widgets/brand_logo.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/in_app_file_viewer.dart';
+import '../widgets/screen_mirror_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback? onOpenDrawer;
@@ -107,224 +109,433 @@ class _HomeScreenState extends State<HomeScreen> {
     final accent = Theme.of(context).colorScheme.primary;
     final soft = Theme.of(context).colorScheme.secondary;
     final connected = state.connectedDevices;
-    final recent = state.history.take(4).toList();
+    final recent = state.history.take(5).toList();
     final pending = state.pendingFiles;
+
+    if (!isDesktop) {
+      return _buildMobileHome(context, state, connected, recent, accent, soft);
+    }
+
+    final activeDevice = connected.firstOrNull;
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1480),
         child: SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: isDesktop ? 32 : 18,
-            vertical: isDesktop ? 20 : 14,
-          ),
+          padding: const EdgeInsets.fromLTRB(28, 16, 28, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // File Transfer Hero Card
-              Container(
-                width: double.infinity,
-                padding: EdgeInsets.all(isDesktop ? 24 : 18),
-                decoration: BoxDecoration(
-                  color: soft,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: accent.withValues(alpha: 0.45)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'File Transfer',
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                                  fontSize: isDesktop ? 23 : 19,
-                                ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Transfer files with friends in quick ways',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 18),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  onPressed: () => state.openSend(),
-                                  icon: const Icon(Icons.upload_rounded, size: 18),
-                                  label: const Text('Send'),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Theme.of(context).cardTheme.color,
-                                    foregroundColor: Theme.of(context).colorScheme.onSurface,
-                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  onPressed: () => state.openReceive(),
-                                  icon: const Icon(Icons.download_rounded, size: 18),
-                                  label: const Text('Receive'),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Theme.of(context).cardTheme.color,
-                                    foregroundColor: Theme.of(context).colorScheme.onSurface,
-                                    padding: const EdgeInsets.symmetric(vertical: 14),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                ),
-                              ),
+              // Creative Ambient Wallpaper Hero Showcase (replaces flat box + white sticker image)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(26),
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: Theme.of(context).brightness == Brightness.dark
+                          ? [
+                              Color.lerp(const Color(0xFF0E131D), accent, 0.22)!,
+                              const Color(0xFF0A0D14),
+                            ]
+                          : [
+                              Color.lerp(Colors.white, accent, 0.24)!,
+                              Color.lerp(Colors.white, accent, 0.06)!,
                             ],
-                          ),
-                        ],
-                      ),
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                    if (isDesktop) ...[
-                      const SizedBox(width: 28),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.asset(
-                          'assets/images/hero_transfer.jpg',
-                          width: 240,
-                          height: 146,
-                          fit: BoxFit.cover,
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(color: accent.withValues(alpha: 0.42)),
+                  ),
+                  child: Stack(
+                    children: [
+                      // Translucent company logo watermark
+                      Positioned(
+                        right: 170,
+                        top: -54,
+                        child: Opacity(
+                          opacity: Theme.of(context).brightness == Brightness.dark ? 0.07 : 0.06,
+                          child: const LocoLogo(size: 260),
                         ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-
-              // Large PC Drag & Drop Sharing Box with File Icons & Thumbnails
-              if (isDesktop) ...[
-                const SizedBox(height: 18),
-                DropTarget(
-                  onDragEntered: (_) => setState(() => _isDraggingHome = true),
-                  onDragExited: (_) => setState(() => _isDraggingHome = false),
-                  onDragDone: (details) {
-                    setState(() => _isDraggingHome = false);
-                    _handleHomeDrop(details, state);
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: double.infinity,
-                    constraints: const BoxConstraints(minHeight: 195),
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: _isDraggingHome ? soft : Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: _isDraggingHome ? accent : Theme.of(context).dividerColor,
-                        width: _isDraggingHome ? 2.2 : 1.4,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(26, 18, 26, 24),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 48,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: soft,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Icon(Icons.cloud_upload_outlined, color: accent, size: 26),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Quick Drag & Drop Share',
-                                    style: Theme.of(context).textTheme.titleMedium,
-                                  ),
-                                  Text(
-                                    state.autoSendOnDrop
-                                        ? 'Drop files or folders here to auto-send to connected devices'
-                                        : 'Drop files or folders here to preview & send',
-                                    style: Theme.of(context).textTheme.bodyMedium,
-                                  ),
-                                ],
-                              ),
-                            ),
+                            // Device switcher pills + Quick links
                             Row(
-                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Checkbox(
-                                  value: state.autoSendOnDrop,
-                                  activeColor: accent,
-                                  checkColor: LocoColors.mainText,
-                                  onChanged: (v) => state.setAutoSendOnDrop(v ?? false),
+                                for (final dev in connected.take(3))
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 10),
+                                    child: InkWell(
+                                      onTap: () => state.openDeviceDetails(dev.id),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: (Theme.of(context).brightness == Brightness.dark
+                                                  ? Colors.black
+                                                  : Colors.white)
+                                              .withValues(alpha: 0.42),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: accent.withValues(alpha: 0.32)),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const CircleAvatar(radius: 3.5, backgroundColor: LocoColors.success),
+                                            const SizedBox(width: 7),
+                                            Text(dev.name, style: const TextStyle(fontSize: 12.5)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                TextButton.icon(
+                                  onPressed: widget.onAddDevice,
+                                  icon: const Icon(Icons.add_rounded, size: 17),
+                                  label: const Text('Connect Device'),
                                 ),
-                                GestureDetector(
-                                  onTap: () => state.setAutoSendOnDrop(!state.autoSendOnDrop),
-                                  child: Text(
-                                    'Auto-send to connected',
-                                    style: Theme.of(context).textTheme.labelLarge,
+                                const Spacer(),
+                                TextButton.icon(
+                                  onPressed: () => state.navigateToTab(1),
+                                  icon: const Icon(Icons.history_rounded, size: 17),
+                                  label: const Text('Transfer History'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                Expanded(
+                                  flex: 3,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              activeDevice?.name ?? state.settings.deviceName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontSize: 32),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: activeDevice != null
+                                                  ? LocoColors.success.withValues(alpha: 0.18)
+                                                  : Theme.of(context).cardTheme.color,
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(
+                                                color: activeDevice != null
+                                                    ? LocoColors.success.withValues(alpha: 0.4)
+                                                    : Theme.of(context).dividerColor,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              activeDevice != null ? 'Connected' : 'Ready on LAN',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: activeDevice != null
+                                                    ? LocoColors.success
+                                                    : Theme.of(context).colorScheme.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        activeDevice != null
+                                            ? '${resolveBrandForDevice(activeDevice).displayName} • ${activeDevice.platform} • ${activeDevice.ipAddress} • Encrypted Session'
+                                            : '${state.network.localIp}:${state.network.tcpPort} • Connect a phone or PC to mirror, call, and share',
+                                        style: Theme.of(context).textTheme.bodyMedium,
+                                      ),
+                                      const SizedBox(height: 20),
+                                      Wrap(
+                                        spacing: 10,
+                                        runSpacing: 10,
+                                        children: [
+                                          ElevatedButton.icon(
+                                            onPressed: activeDevice == null
+                                                ? widget.onAddDevice
+                                                : () async {
+                                                    final ok = await state.startViewingScreen(activeDevice);
+                                                    if (!context.mounted) return;
+                                                    if (ok) {
+                                                      if (!Platform.isWindows) {
+                                                        await showScreenMirrorDialog(context);
+                                                      }
+                                                    } else {
+                                                      state.showResultToast(
+                                                        state.lastScreenMirrorError ??
+                                                            'Screen mirror declined or unavailable.',
+                                                        isError: true,
+                                                      );
+                                                    }
+                                                  },
+                                            icon: const Icon(Icons.screen_share_rounded, size: 18),
+                                            label: const Text('Screen Mirror'),
+                                          ),
+                                          ElevatedButton.icon(
+                                            onPressed: () => state.openFileManager(),
+                                            icon: const Icon(Icons.folder_open_rounded, size: 18),
+                                            label: const Text('File Manager'),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: Theme.of(context).cardTheme.color,
+                                              foregroundColor: Theme.of(context).colorScheme.onSurface,
+                                            ),
+                                          ),
+                                          if (activeDevice != null) ...[
+                                            OutlinedButton.icon(
+                                              onPressed: () => state.disconnectDevice(activeDevice.id),
+                                              icon: const Icon(Icons.link_off_rounded, size: 17),
+                                              label: const Text('Disconnect'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              onPressed: () => confirmAndForgetDevice(context, state, activeDevice),
+                                              icon: const Icon(Icons.delete_outline_rounded, size: 17, color: LocoColors.error),
+                                              label: const Text('Forget', style: TextStyle(color: LocoColors.error)),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 14),
-                                OutlinedButton.icon(
-                                  onPressed: () => _pickFilesForDropBox(state),
-                                  icon: const Icon(Icons.add_rounded, size: 18),
-                                  label: const Text('Add Files'),
+                                const SizedBox(width: 24),
+                                // Sleek glowing hardware brand showcase card (replaces pasted white JPEG!)
+                                Container(
+                                  width: 232,
+                                  height: 138,
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: BoxDecoration(
+                                    color: (Theme.of(context).brightness == Brightness.dark
+                                            ? Colors.black
+                                            : Colors.white)
+                                        .withValues(alpha: 0.48),
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color: accent.withValues(alpha: 0.36),
+                                      width: 1.4,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: accent.withValues(alpha: 0.16),
+                                        blurRadius: 28,
+                                      ),
+                                    ],
+                                  ),
+                                  child: activeDevice != null
+                                      ? Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            DeviceBrandLogo.forDevice(
+                                              activeDevice,
+                                              width: 148,
+                                              height: 54,
+                                              color: Theme.of(context).colorScheme.onSurface,
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              '${activeDevice.platform} ${activeDevice.deviceType}',
+                                              style: Theme.of(context).textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        )
+                                      : Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const LocoLogo(size: 52),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              'PIN: ${state.network.discoveryCode}',
+                                              style: Theme.of(context).textTheme.labelLarge,
+                                            ),
+                                          ],
+                                        ),
                                 ),
                               ],
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
-                        if (pending.isEmpty)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(vertical: 28),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).scaffoldBackgroundColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: Theme.of(context).dividerColor,
-                              ),
-                            ),
-                            child: Column(
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // Compact Category Tiles: Videos, Photos, Files, History
+              SizedBox(
+                height: 72,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _CategoryTile(
+                        title: 'Videos',
+                        icon: Icons.play_circle_filled_rounded,
+                        bgColor: LocoColors.videoTileBg,
+                        accentColor: LocoColors.videoTileAccent,
+                        onTap: () => state.openMediaBrowser('Videos'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _CategoryTile(
+                        title: 'Photos',
+                        icon: Icons.image_rounded,
+                        bgColor: LocoColors.photoTileBg,
+                        accentColor: LocoColors.photoTileAccent,
+                        onTap: () => state.openMediaBrowser('Photos'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _CategoryTile(
+                        title: 'Files',
+                        icon: Icons.folder_rounded,
+                        bgColor: LocoColors.filesTileBg,
+                        accentColor: LocoColors.filesTileAccent,
+                        onTap: () => state.openMediaBrowser('Files'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _CategoryTile(
+                        title: 'History',
+                        icon: Icons.history_rounded,
+                        bgColor: LocoColors.historyTileBg,
+                        accentColor: LocoColors.historyTileAccent,
+                        onTap: () => state.navigateToTab(1),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // Two-Column Bento Cards (Uniform height via IntrinsicHeight)
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                  // Left Card: File Transfer + Drag & Drop
+                  Expanded(
+                    flex: 6,
+                    child: DropTarget(
+                      onDragEntered: (_) => setState(() => _isDraggingHome = true),
+                      onDragExited: (_) => setState(() => _isDraggingHome = false),
+                      onDragDone: (details) {
+                        setState(() => _isDraggingHome = false);
+                        _handleHomeDrop(details, state);
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        constraints: const BoxConstraints(minHeight: 310),
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: _isDraggingHome ? soft : Theme.of(context).cardTheme.color,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: _isDraggingHome ? accent : Theme.of(context).dividerColor,
+                            width: _isDraggingHome ? 2.2 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 10,
+                              runSpacing: 8,
                               children: [
-                                Icon(
-                                  Icons.file_present_rounded,
-                                  size: 34,
-                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Drag & drop multiple files or folders anywhere in this box',
-                                  style: Theme.of(context).textTheme.bodyMedium,
+                                Text('File Transfer', style: Theme.of(context).textTheme.titleLarge),
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Checkbox(
+                                          value: state.autoSendOnDrop,
+                                          activeColor: accent,
+                                          checkColor: LocoColors.mainText,
+                                          onChanged: (v) => state.setAutoSendOnDrop(v ?? false),
+                                        ),
+                                        GestureDetector(
+                                          onTap: () => state.setAutoSendOnDrop(!state.autoSendOnDrop),
+                                          child: const Text('Auto-send', style: TextStyle(fontSize: 13)),
+                                        ),
+                                      ],
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () => state.openReceive(),
+                                      icon: const Icon(Icons.qr_code_rounded, size: 17),
+                                      label: const Text('Receive'),
+                                    ),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _pickFilesForDropBox(state),
+                                      icon: const Icon(Icons.add_rounded, size: 18),
+                                      label: const Text('Add Files'),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-                          )
-                        else ...[
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).scaffoldBackgroundColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: Theme.of(context).dividerColor),
-                            ),
-                            child: Column(
-                              children: [
-                                for (var i = 0; i < pending.length; i++) ...[
-                                  ListTile(
+                            const SizedBox(height: 14),
+                            if (pending.isEmpty)
+                              Container(
+                                width: double.infinity,
+                                height: 210,
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).scaffoldBackgroundColor,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: Theme.of(context).dividerColor),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.cloud_upload_outlined, size: 42, color: accent),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      'Drag & drop files or folders here',
+                                      style: Theme.of(context).textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      state.autoSendOnDrop
+                                          ? 'Auto-send is ON — dropped files send immediately'
+                                          : 'Drop files to preview & send to connected devices',
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else ...[
+                              Container(
+                                constraints: const BoxConstraints(maxHeight: 200),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).scaffoldBackgroundColor,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: Theme.of(context).dividerColor),
+                                ),
+                                child: ListView.separated(
+                                  shrinkWrap: true,
+                                  itemCount: pending.length,
+                                  separatorBuilder: (_, __) => const Divider(height: 1),
+                                  itemBuilder: (ctx, i) => ListTile(
                                     dense: true,
                                     onTap: () => showInAppFileViewer(
                                       context,
@@ -338,20 +549,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                             borderRadius: BorderRadius.circular(8),
                                             child: Image.file(
                                               File(pending[i].path),
-                                              width: 38,
-                                              height: 38,
+                                              width: 36,
+                                              height: 36,
                                               fit: BoxFit.cover,
-                                              cacheWidth: 100,
+                                              cacheWidth: 96,
                                               errorBuilder: (_, __, ___) =>
-                                                  FileCategoryBadge(fileName: pending[i].name, size: 38),
+                                                  FileCategoryBadge(fileName: pending[i].name, size: 36),
                                             ),
                                           )
-                                        : FileCategoryBadge(fileName: pending[i].name, size: 38),
-                                    title: Text(
-                                      pending[i].name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                        : FileCategoryBadge(fileName: pending[i].name, size: 36),
+                                    title: Text(pending[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
                                     subtitle: Text(formatBytes(pending[i].size)),
                                     trailing: IconButton(
                                       icon: const Icon(Icons.close_rounded, size: 18),
@@ -360,224 +567,125 @@ class _HomeScreenState extends State<HomeScreen> {
                                           : () => state.removePendingFile(pending[i].id),
                                     ),
                                   ),
-                                  if (i < pending.length - 1) const Divider(height: 1),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${pending.length} file(s) • ${formatBytes(state.totalPendingBytes)}',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                              Row(
-                                children: [
-                                  TextButton(
-                                    onPressed: state.isSending ? null : state.clearPendingFiles,
-                                    child: const Text('Clear'),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  ElevatedButton.icon(
-                                    onPressed: () => state.openSend(),
-                                    icon: const Icon(Icons.send_rounded, size: 18),
-                                    label: const Text('Send Files'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ],
-                        if (state.isSending) ...[
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  state.sendStatusText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
                               ),
-                              Text('${formatBytes(state.currentSpeedBps.round())}/s'),
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text('${pending.length} file(s) • ${formatBytes(state.totalPendingBytes)}'),
+                                  Row(
+                                    children: [
+                                      TextButton(
+                                        onPressed: state.isSending ? null : state.clearPendingFiles,
+                                        child: const Text('Clear'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ElevatedButton.icon(
+                                        onPressed: () => state.openSend(),
+                                        icon: const Icon(Icons.send_rounded, size: 18),
+                                        label: const Text('Send Files'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ],
-                          ),
-                          const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: LinearProgressIndicator(
-                              value: state.sendProgress,
-                              minHeight: 6,
-                            ),
-                          ),
-                        ],
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ],
-              const SizedBox(height: 18),
+                  const SizedBox(width: 18),
 
-              // Four Category Tiles: Videos, Photos, Files, then History (compact height on PC!)
-              if (isDesktop)
-                SizedBox(
-                  height: 74,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _CategoryTile(
-                          title: 'Videos',
-                          icon: Icons.play_circle_filled_rounded,
-                          bgColor: LocoColors.videoTileBg,
-                          accentColor: LocoColors.videoTileAccent,
-                          onTap: () => state.openMediaBrowser('Videos'),
-                        ),
+                  // Right Card: Recent Transfers
+                  Expanded(
+                    flex: 5,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 310),
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardTheme.color,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Theme.of(context).dividerColor),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _CategoryTile(
-                          title: 'Photos',
-                          icon: Icons.image_rounded,
-                          bgColor: LocoColors.photoTileBg,
-                          accentColor: LocoColors.photoTileAccent,
-                          onTap: () => state.openMediaBrowser('Photos'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _CategoryTile(
-                          title: 'Files',
-                          icon: Icons.folder_rounded,
-                          bgColor: LocoColors.filesTileBg,
-                          accentColor: LocoColors.filesTileAccent,
-                          onTap: () => state.openMediaBrowser('Files'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _CategoryTile(
-                          title: 'History',
-                          icon: Icons.history_rounded,
-                          bgColor: LocoColors.historyTileBg,
-                          accentColor: LocoColors.historyTileAccent,
-                          onTap: () => state.navigateToTab(1),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 2.35,
-                  children: [
-                    _CategoryTile(
-                      title: 'Videos',
-                      icon: Icons.play_circle_filled_rounded,
-                      bgColor: LocoColors.videoTileBg,
-                      accentColor: LocoColors.videoTileAccent,
-                      onTap: () => state.openMediaBrowser('Videos'),
-                    ),
-                    _CategoryTile(
-                      title: 'Photos',
-                      icon: Icons.image_rounded,
-                      bgColor: LocoColors.photoTileBg,
-                      accentColor: LocoColors.photoTileAccent,
-                      onTap: () => state.openMediaBrowser('Photos'),
-                    ),
-                    _CategoryTile(
-                      title: 'Files',
-                      icon: Icons.folder_rounded,
-                      bgColor: LocoColors.filesTileBg,
-                      accentColor: LocoColors.filesTileAccent,
-                      onTap: () => state.openMediaBrowser('Files'),
-                    ),
-                    _CategoryTile(
-                      title: 'History',
-                      icon: Icons.history_rounded,
-                      bgColor: LocoColors.historyTileBg,
-                      accentColor: LocoColors.historyTileAccent,
-                      onTap: () => state.navigateToTab(1),
-                    ),
-                  ],
-                ),
-              const SizedBox(height: 22),
-
-              if (isDesktop)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 3,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildConnectedDevicesSection(context, state, connected, accent, soft, isDesktop),
-                          if (recent.isNotEmpty) ...[
-                            const SizedBox(height: 22),
-                            _buildRecentTransfersSection(context, state, recent),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 24),
-                    Expanded(
-                      flex: 2,
-                      child: Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
-                                child: Image.asset(
-                                  'assets/images/hub_devices.jpg',
-                                  width: double.infinity,
-                                  height: 190,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'Multi-Device Hub',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Distribute folders & files to multiple connected devices in one tap.',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                              const SizedBox(height: 14),
-                              SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton.icon(
-                                  onPressed: () => state.navigateToTab(3),
-                                  icon: const Icon(Icons.hub_rounded, size: 18),
-                                  label: const Text('Open Hub'),
-                                ),
+                              Text('Recent Transfers', style: Theme.of(context).textTheme.titleLarge),
+                              TextButton(
+                                onPressed: () => state.navigateToTab(1),
+                                child: const Text('See History'),
                               ),
                             ],
                           ),
-                        ),
+                          const SizedBox(height: 10),
+                          if (recent.isEmpty)
+                            Container(
+                              width: double.infinity,
+                              height: 210,
+                              alignment: Alignment.center,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.swap_vert_circle_outlined,
+                                    size: 40,
+                                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'No recent transfers yet',
+                                    style: Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            Column(
+                              children: [
+                                for (var i = 0; i < recent.length; i++) ...[
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    onTap: () => showInAppFileViewer(
+                                      context,
+                                      filePath: recent[i].filePath,
+                                      fileName: recent[i].fileName,
+                                      fileSize: recent[i].fileSize,
+                                    ),
+                                    leading: FileCategoryBadge(fileName: recent[i].fileName, size: 38),
+                                    title: Text(
+                                      recent[i].fileName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      '${formatBytes(recent[i].fileSize)} • ${recent[i].peerDeviceName}',
+                                    ),
+                                    trailing: Icon(
+                                      recent[i].status == TransferStatus.completed
+                                          ? Icons.check_circle_rounded
+                                          : Icons.error_rounded,
+                                      color: recent[i].status == TransferStatus.completed
+                                          ? LocoColors.success
+                                          : LocoColors.error,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  if (i < recent.length - 1) const Divider(height: 1),
+                                ],
+                              ],
+                            ),
+                        ],
                       ),
                     ),
-                  ],
-                )
-              else ...[
-                _buildConnectedDevicesSection(context, state, connected, accent, soft, isDesktop),
-                if (recent.isNotEmpty) ...[
-                  const SizedBox(height: 22),
-                  _buildRecentTransfersSection(context, state, recent),
+                  ),
                 ],
-              ],
+                ),
+              ),
             ],
           ),
         ),
@@ -585,210 +693,332 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildConnectedDevicesSection(
+  Widget _buildMobileHome(
     BuildContext context,
     AppState state,
     List<DeviceInfoModel> connected,
+    List<TransferRecord> recent,
     Color accent,
     Color soft,
-    bool isDesktop,
   ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Connected Devices (${connected.length})',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            TextButton(
-              onPressed: () => state.navigateToTab(2),
-              child: const Text('View All'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (connected.isEmpty)
-          Card(
-            child: Padding(
+        Align(
+          alignment: Alignment.topCenter,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(18, 14, 18, 92 + bottomInset),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+            Container(
+              width: double.infinity,
               padding: const EdgeInsets.all(18),
-              child: Row(
+              decoration: BoxDecoration(
+                color: soft,
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: accent.withValues(alpha: 0.45)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: soft,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(Icons.devices_rounded, color: Theme.of(context).colorScheme.onSurface),
+                  Text('File Transfer', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Transfer files with friends in quick ways',
+                    style: Theme.of(context).textTheme.bodyMedium,
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('No devices connected yet', style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Pair using a QR code, 4-digit code, or IP.',
-                          style: Theme.of(context).textTheme.bodyMedium,
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => state.openSend(),
+                          icon: const Icon(Icons.upload_rounded, size: 18),
+                          label: const Text('Send'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Theme.of(context).cardTheme.color,
+                            foregroundColor: Theme.of(context).colorScheme.onSurface,
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  ElevatedButton.icon(
-                    onPressed: widget.onAddDevice,
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Add'),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => state.openReceive(),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Receive'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Theme.of(context).cardTheme.color,
+                            foregroundColor: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-          )
-        else
-          SizedBox(
-            height: 88,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: connected.length + 1,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return InkWell(
-                    onTap: widget.onAddDevice,
-                    borderRadius: BorderRadius.circular(16),
-                    child: Container(
-                      width: 74,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.add_rounded, color: LocoColors.mainText, size: 28),
-                          SizedBox(height: 4),
-                          Text(
-                            'Add',
-                            style: TextStyle(color: LocoColors.mainText, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-                final device = connected[index - 1];
-                return InkWell(
-                  onTap: () => state.openDeviceDetails(device.id),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    width: isDesktop ? 210 : 175,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(deviceTypeIcon(device.deviceType, device.platform), size: 28),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                device.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelLarge,
-                              ),
-                              const SizedBox(height: 4),
-                              DeviceStatusDot(status: device.status),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+            const SizedBox(height: 18),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 2.35,
+              children: [
+                _CategoryTile(
+                  title: 'Videos',
+                  icon: Icons.play_circle_filled_rounded,
+                  bgColor: LocoColors.videoTileBg,
+                  accentColor: LocoColors.videoTileAccent,
+                  onTap: () => state.openMediaBrowser('Videos'),
+                ),
+                _CategoryTile(
+                  title: 'Photos',
+                  icon: Icons.image_rounded,
+                  bgColor: LocoColors.photoTileBg,
+                  accentColor: LocoColors.photoTileAccent,
+                  onTap: () => state.openMediaBrowser('Photos'),
+                ),
+                _CategoryTile(
+                  title: 'Files',
+                  icon: Icons.folder_rounded,
+                  bgColor: LocoColors.filesTileBg,
+                  accentColor: LocoColors.filesTileAccent,
+                  onTap: () => state.openMediaBrowser('Files'),
+                ),
+                _CategoryTile(
+                  title: 'History',
+                  icon: Icons.history_rounded,
+                  bgColor: LocoColors.historyTileBg,
+                  accentColor: LocoColors.historyTileAccent,
+                  onTap: () => state.navigateToTab(1),
+                ),
+              ],
             ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Connected Devices (${connected.length})', style: Theme.of(context).textTheme.titleMedium),
+                TextButton(onPressed: () => state.navigateToTab(2), child: const Text('View All')),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (connected.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardTheme.color,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                child: Text(
+                  'No connected devices yet. Tap + below to connect.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              )
+            else
+              Column(
+                children: [
+                  for (final d in connected) ...[
+                    Builder(
+                      builder: (_) {
+                        final isDark = Theme.of(context).brightness == Brightness.dark;
+                        final resolved = resolveBrandForDevice(d);
+                        final statusColor = d.isOnline
+                            ? LocoColors.success
+                            : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55);
+                        return InkWell(
+                          onTap: () => state.openDeviceDetails(d.id),
+                          borderRadius: BorderRadius.circular(20),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              width: double.infinity,
+                              height: 88,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: isDark
+                                      ? [
+                                          Color.lerp(const Color(0xFF131720), accent, 0.16)!,
+                                          const Color(0xFF0E1117),
+                                        ]
+                                      : [
+                                          Color.lerp(Colors.white, accent, 0.18)!,
+                                          Colors.white,
+                                        ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: d.isOnline
+                                      ? accent.withValues(alpha: 0.45)
+                                      : Theme.of(context).dividerColor,
+                                ),
+                              ),
+                              child: Stack(
+                                children: [
+                                  Positioned(
+                                    right: 34,
+                                    bottom: -22,
+                                    child: Opacity(
+                                      opacity: isDark ? 0.08 : 0.07,
+                                      child: const LocoLogo(size: 112),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 62,
+                                          height: 48,
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: (isDark ? Colors.black : Colors.white)
+                                                .withValues(alpha: 0.65),
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: accent.withValues(alpha: 0.30),
+                                            ),
+                                          ),
+                                          child: DeviceBrandLogo(
+                                            brand: resolved,
+                                            width: 46,
+                                            height: 34,
+                                            color: isDark ? Colors.white : LocoColors.mainText,
+                                            fallbackDeviceType: d.deviceType,
+                                            fallbackPlatform: d.platform,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      d.name,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: Theme.of(context).textTheme.titleMedium,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 2,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: statusColor.withValues(alpha: 0.16),
+                                                      borderRadius: BorderRadius.circular(999),
+                                                    ),
+                                                    child: Text(
+                                                      d.isOnline ? 'Online' : 'Offline',
+                                                      style: TextStyle(fontSize: 11, color: statusColor),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                '${resolved.displayName} • ${d.platform} ${d.deviceType}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context).textTheme.bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+          ],
+        ),
+      ),
+    ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: _BottomConnectBoxBar(
+            accent: accent,
+            bottomInset: bottomInset,
+            onTap: widget.onAddDevice,
           ),
+        ),
       ],
     );
   }
+}
 
-  Widget _buildRecentTransfersSection(
-    BuildContext context,
-    AppState state,
-    List<TransferRecord> recent,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Recent Transfers', style: Theme.of(context).textTheme.titleMedium),
-            TextButton(
-              onPressed: () => state.navigateToTab(1),
-              child: const Text('See History'),
+class _BottomConnectBoxBar extends StatelessWidget {
+  final Color accent;
+  final double bottomInset;
+  final VoidCallback onTap;
+
+  const _BottomConnectBoxBar({
+    required this.accent,
+    required this.bottomInset,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final onAccent =
+        ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+            ? Colors.white
+            : LocoColors.mainText;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 0, 18, 16 + bottomInset),
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: ElevatedButton.icon(
+          onPressed: onTap,
+          icon: Icon(Icons.add_rounded, size: 22, color: onAccent),
+          label: Text(
+            'Connect',
+            style: TextStyle(fontSize: 15, color: onAccent),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: onAccent,
+            elevation: 4,
+            shadowColor: accent.withValues(alpha: 0.35),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Column(
-            children: [
-              for (var i = 0; i < recent.length; i++) ...[
-                ListTile(
-                  onTap: () => showInAppFileViewer(
-                    context,
-                    filePath: recent[i].filePath,
-                    fileName: recent[i].fileName,
-                    fileSize: recent[i].fileSize,
-                  ),
-                  leading: FileCategoryBadge(fileName: recent[i].fileName),
-                  title: Text(
-                    recent[i].fileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    '${formatBytes(recent[i].fileSize)} • ${recent[i].direction == TransferDirection.sent ? "Sent to" : "Received from"} ${recent[i].peerDeviceName}',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        formatRelativeTime(recent[i].timestamp),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 12),
-                      ),
-                      const SizedBox(width: 8),
-                      Icon(
-                        recent[i].status == TransferStatus.completed
-                            ? Icons.check_circle_rounded
-                            : Icons.error_rounded,
-                        color: recent[i].status == TransferStatus.completed
-                            ? LocoColors.success
-                            : LocoColors.error,
-                        size: 20,
-                      ),
-                    ],
-                  ),
-                ),
-                if (i < recent.length - 1) const Divider(height: 1),
-              ],
-            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -822,9 +1052,7 @@ class _CategoryTile extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isDark
-                  ? Theme.of(context).dividerColor
-                  : accentColor.withValues(alpha: 0.18),
+              color: isDark ? Theme.of(context).dividerColor : accentColor.withValues(alpha: 0.18),
             ),
           ),
           child: Row(
@@ -839,10 +1067,7 @@ class _CategoryTile extends StatelessWidget {
                 child: Icon(icon, color: accentColor, size: 22),
               ),
               const SizedBox(width: 12),
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15),
-              ),
+              Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 15)),
             ],
           ),
         ),

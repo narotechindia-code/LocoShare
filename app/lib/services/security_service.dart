@@ -79,20 +79,20 @@ class SecurityService {
   Future<Uint8List> encryptFrame(SecretKey key, List<int> plaintext) async {
     final box = await _cipher.encrypt(plaintext, secretKey: key);
     // Format: 12-byte nonce + ciphertext + 16-byte MAC
-    final out = BytesBuilder(copy: false);
-    out.add(box.nonce);
-    out.add(box.cipherText);
-    out.add(box.mac.bytes);
-    return out.toBytes();
+    final out = Uint8List(12 + box.cipherText.length + 16);
+    out.setRange(0, 12, box.nonce);
+    out.setRange(12, 12 + box.cipherText.length, box.cipherText);
+    out.setRange(12 + box.cipherText.length, out.length, box.mac.bytes);
+    return out;
   }
 
   Future<Uint8List> decryptFrame(SecretKey key, Uint8List frame) async {
     if (frame.length < 28) {
       throw const FormatException('Encrypted frame too short');
     }
-    final nonce = frame.sublist(0, 12);
-    final macBytes = frame.sublist(frame.length - 16);
-    final cipherText = frame.sublist(12, frame.length - 16);
+    final nonce = Uint8List.sublistView(frame, 0, 12);
+    final macBytes = Uint8List.sublistView(frame, frame.length - 16);
+    final cipherText = Uint8List.sublistView(frame, 12, frame.length - 16);
     final box = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
     final plain = await _cipher.decrypt(box, secretKey: key);
     return Uint8List.fromList(plain);
