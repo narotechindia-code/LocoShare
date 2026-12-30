@@ -605,6 +605,21 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  static const UINT kWmShowExisting =
+      ::RegisterWindowMessageW(L"Narotech.LocoShare.ShowWindow");
+  if (message == kWmShowExisting) {
+    if (::IsIconic(hwnd)) {
+      ::ShowWindow(hwnd, SW_RESTORE);
+    } else if (!::IsWindowVisible(hwnd)) {
+      ::ShowWindow(hwnd, SW_SHOW);
+    }
+    ::SetForegroundWindow(hwnd);
+    if (flutter_controller_) {
+      flutter_controller_->ForceRedraw();
+    }
+    return 0;
+  }
+
   switch (message) {
     case kWmBtHfpEvent: {
       std::vector<BtHfpEvent> pending;

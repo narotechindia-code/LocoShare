@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import '../services/update_service.dart';
+import '../services/win32_native_service.dart';
 import '../theme/loco_theme.dart';
 import 'common_widgets.dart';
 
@@ -237,10 +238,29 @@ class _UpdateExperienceDialogState extends State<UpdateExperienceDialog>
   }
 
   Future<void> _startOrInstall() async {
-    if (_downloadedPath != null && Platform.isAndroid) {
+    if (_downloadedPath != null) {
       final existing = File(_downloadedPath!);
-      if (await _isValidApkFile(existing)) {
+      if (Platform.isAndroid && await _isValidApkFile(existing)) {
         await _launchAndroidInstaller(existing.path);
+        return;
+      }
+      if (Platform.isWindows && await existing.exists()) {
+        final res = Win32NativeService.launchElevatedInstaller(existing.path);
+        if (!mounted) return;
+        if (res.ok) {
+          _successCtrl.forward(from: 0);
+          setState(() {
+            _stage = _UpdateStage.launched;
+            _error = null;
+            _statusMessage = 'Windows installer started. Follow the setup prompt.';
+          });
+        } else {
+          setState(() {
+            _stage = _UpdateStage.error;
+            _statusMessage = null;
+            _error = res.error;
+          });
+        }
         return;
       }
     }
@@ -318,12 +338,22 @@ class _UpdateExperienceDialogState extends State<UpdateExperienceDialog>
       });
 
       if (Platform.isWindows) {
-        _successCtrl.forward(from: 0);
-        setState(() {
-          _stage = _UpdateStage.launched;
-          _statusMessage = 'Windows installer started. Follow the setup prompt.';
-        });
-        await Process.start(outFile.path, [], mode: ProcessStartMode.detached);
+        final res = Win32NativeService.launchElevatedInstaller(outFile.path);
+        if (!mounted) return;
+        if (res.ok) {
+          _successCtrl.forward(from: 0);
+          setState(() {
+            _stage = _UpdateStage.launched;
+            _error = null;
+            _statusMessage = 'Windows installer started. Follow the setup prompt.';
+          });
+        } else {
+          setState(() {
+            _stage = _UpdateStage.error;
+            _statusMessage = null;
+            _error = res.error;
+          });
+        }
       } else {
         await _launchAndroidInstaller(outFile.path);
       }
@@ -987,8 +1017,16 @@ class _UpdateExperienceDialogState extends State<UpdateExperienceDialog>
             ],
           _UpdateStage.error => [
               fullPrimary(
-                label: hasDownloadedApk ? 'Install APK' : 'Retry Download',
-                icon: hasDownloadedApk ? Icons.install_mobile_rounded : Icons.refresh_rounded,
+                label: hasDownloadedApk
+                    ? 'Install APK'
+                    : (_downloadedPath != null && Platform.isWindows
+                        ? 'Launch Setup'
+                        : 'Retry Download'),
+                icon: hasDownloadedApk
+                    ? Icons.install_mobile_rounded
+                    : (_downloadedPath != null && Platform.isWindows
+                        ? Icons.admin_panel_settings_rounded
+                        : Icons.refresh_rounded),
                 onPressed: _startOrInstall,
               ),
               const SizedBox(height: 6),

@@ -86,10 +86,44 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::SetCurrentProcessExplicitAppUserModelID(kLocoShareAumid);
   EnsureStartMenuShortcutWithAumid();
 
-  flutter::DartProject project(L"data");
-
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+
+  // Forward locoshare://call/... protocol URIs without holding the single-instance lock.
+  bool is_protocol_uri = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg.rfind("locoshare://call/", 0) == 0) {
+      is_protocol_uri = true;
+      break;
+    }
+  }
+
+  HANDLE single_instance_mutex = nullptr;
+  if (!is_protocol_uri) {
+    single_instance_mutex = ::CreateMutexW(
+        nullptr, TRUE, L"Local\\Narotech_LocoShare_SingleInstance");
+    if (single_instance_mutex != nullptr &&
+        ::GetLastError() == ERROR_ALREADY_EXISTS) {
+      HWND existing =
+          ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"LocoShare");
+      if (existing != nullptr) {
+        const UINT wake_msg =
+            ::RegisterWindowMessageW(L"Narotech.LocoShare.ShowWindow");
+        ::PostMessageW(existing, wake_msg, 0, 0);
+        if (::IsIconic(existing)) {
+          ::ShowWindow(existing, SW_RESTORE);
+        } else {
+          ::ShowWindow(existing, SW_SHOW);
+        }
+        ::SetForegroundWindow(existing);
+      }
+      ::CloseHandle(single_instance_mutex);
+      ::CoUninitialize();
+      return EXIT_SUCCESS;
+    }
+  }
+
+  flutter::DartProject project(L"data");
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
@@ -107,6 +141,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  if (single_instance_mutex != nullptr) {
+    ::CloseHandle(single_instance_mutex);
+  }
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

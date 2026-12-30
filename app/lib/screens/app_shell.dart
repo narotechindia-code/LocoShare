@@ -1362,7 +1362,7 @@ class _AppShellState extends State<AppShell>
               SizedBox(height: 8),
               Text('• Clipboard Sync: Enable Clipboard Sync to copy on PC and auto-sync to authorized devices.'),
               SizedBox(height: 12),
-              Text('LocoShare by Narotech India • v26.12.33'),
+              Text('LocoShare by Narotech India • v26.12.34'),
             ],
           ),
         ),

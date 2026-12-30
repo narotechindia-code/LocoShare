@@ -179,6 +179,37 @@ Set-ItemProperty -Path \$cmdKey -Name '(Default)' -Value '"$exePath" "%1"' -Forc
     } catch (_) {}
   }
 
+  /// Launches an installer executable with UAC elevation (`ShellExecute` `"runas"`).
+  /// Dart's `Process.start()` uses `CreateProcessW`, which fails with
+  /// `ERROR_ELEVATION_REQUIRED (740)` on `RequestExecutionLevel admin` installers.
+  static ({bool ok, String error}) launchElevatedInstaller(String exePath) {
+    if (!Platform.isWindows) {
+      return (ok: false, error: 'Unsupported platform');
+    }
+    final verb = 'runas'.toNativeUtf16();
+    final file = exePath.toNativeUtf16();
+    final dir = p.dirname(exePath).toNativeUtf16();
+    try {
+      final hInst = ShellExecute(0, verb, file, nullptr, dir, SW_SHOWNORMAL);
+      if (hInst > 32) {
+        return (ok: true, error: '');
+      }
+      if (hInst == 5) {
+        return (
+          ok: false,
+          error: 'Administrator permission was cancelled. Click Launch Setup to try again.',
+        );
+      }
+      return (ok: false, error: 'Could not launch elevated installer (code $hInst).');
+    } catch (e) {
+      return (ok: false, error: e.toString());
+    } finally {
+      calloc.free(verb);
+      calloc.free(file);
+      calloc.free(dir);
+    }
+  }
+
   static Future<void> hideCallPopup(String peerId) async {
     if (!Platform.isWindows) return;
     try {

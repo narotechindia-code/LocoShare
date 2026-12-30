@@ -112,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const _SectionMeta(
           _SettingsSection.about,
           'About LocoShare',
-          'Version 26.12.33 • Narotech India',
+          'Version 26.12.34 • Narotech India',
           Icons.info_outline_rounded,
         ),
       ];
@@ -1069,7 +1069,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Text('LocoShare', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
                 Text(
-                  'Version 26.12.33 • Narotech India',
+                  'Version 26.12.34 • Narotech India',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 14),
