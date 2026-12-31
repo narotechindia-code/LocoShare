@@ -217,6 +217,20 @@ Set-ItemProperty -Path \$cmdKey -Name '(Default)' -Value '"$exePath" "%1"' -Forc
     } catch (_) {}
   }
 
+  static Future<Uint8List?> getFileThumbnail(String path, {int size = 256}) async {
+    if (!Platform.isWindows || path.isEmpty) return null;
+    try {
+      final bytes = await _win32Channel.invokeMethod<Uint8List>('getFileThumbnail', {
+        'path': path,
+        'size': size,
+      });
+      if (bytes != null && bytes.isNotEmpty) return bytes;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> hideDesktopPopup() async {
     if (!Platform.isWindows) return;
     try {

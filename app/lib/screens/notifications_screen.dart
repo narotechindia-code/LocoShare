@@ -433,7 +433,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                         backgroundColor: accent,
                                         foregroundColor: onAccent,
                                         minimumSize: const Size(0, 40),
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                        padding: const EdgeInsets.symmetric(horizontal: 14),
                                       ),
                                       onPressed: () async {
                                         await Clipboard.setData(ClipboardData(text: item.otpCode));

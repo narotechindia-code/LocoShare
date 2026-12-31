@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -16,75 +15,6 @@ enum MediaSortOption { newest, oldest, nameAsc, largest }
 
 const Set<String> _kVideoExts = {'mp4', 'mkv', 'mov', 'avi', 'webm', '3gp'};
 const Set<String> _kPhotoExts = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'heic'};
-
-/// MUST remain top-level so `Isolate.run` NEVER captures a Widget/State `this` reference!
-List<Map<String, dynamic>> _scanDeviceFilesTopLevel(
-  List<String> dirPaths,
-  String category,
-  bool includeHidden,
-) {
-  final results = <Map<String, dynamic>>[];
-  final seen = <String>{};
-  final visitedDirs = <String>{};
-  final maxDepth = includeHidden ? 4 : 3;
-
-  void walk(Directory dir, int depth) {
-    if (depth > maxDepth || results.length >= 400) return;
-    if (!visitedDirs.add(dir.path)) return;
-    List<FileSystemEntity> children;
-    try {
-      children = dir.listSync(recursive: false, followLinks: false);
-    } catch (_) {
-      return;
-    }
-    for (final entity in children) {
-      if (results.length >= 400) break;
-      final base = p.basename(entity.path);
-      if (!includeHidden &&
-          (base.startsWith('.') ||
-              base == 'Android' ||
-              base == 'cache' ||
-              base == 'node_modules')) {
-        continue;
-      }
-      if (entity is Directory) {
-        walk(entity, depth + 1);
-      } else if (entity is File) {
-        if (seen.contains(entity.path)) continue;
-        final ext = p.extension(base).replaceFirst('.', '').toLowerCase();
-        final matches = (includeHidden && category == 'Files')
-            ? true
-            : switch (category) {
-                'Videos' => _kVideoExts.contains(ext),
-                'Photos' => _kPhotoExts.contains(ext),
-                _ => !_kVideoExts.contains(ext) && !_kPhotoExts.contains(ext),
-              };
-        if (!matches) continue;
-        seen.add(entity.path);
-        int size = 0;
-        int modMs = 0;
-        try {
-          final stat = entity.statSync();
-          size = stat.size;
-          modMs = stat.modified.millisecondsSinceEpoch;
-        } catch (_) {}
-        results.add({
-          'name': base,
-          'path': entity.path,
-          'folder': p.basename(p.dirname(entity.path)),
-          'size': size,
-          'ext': ext,
-          'modifiedMs': modMs,
-        });
-      }
-    }
-  }
-
-  for (final path in dirPaths) {
-    walk(Directory(path), 0);
-  }
-  return results;
-}
 
 class _ScannedFileEntry {
   final String name;
@@ -117,6 +47,8 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
   bool _loading = true;
   bool _showHiddenSystem = false;
   bool _gridMode = true;
+  String _search = '';
+  final TextEditingController _searchCtrl = TextEditingController();
   String? _loadedCategory;
   String? _error;
   List<_ScannedFileEntry> _allItems = [];
@@ -133,11 +65,19 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
   }
 
   @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final cat = context.read<AppState>().mediaBrowserCategory;
     if (_loadedCategory != null && _loadedCategory != cat) {
-      _scanDeviceFiles();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _loadedCategory != cat) _scanDeviceFiles();
+      });
     }
   }
 
@@ -180,7 +120,9 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
         };
         for (final s in subdirs) {
           final path = p.join(profile, s);
-          if (Directory(path).existsSync()) dirs.add(path);
+          try {
+            if (Directory(path).existsSync()) dirs.add(path);
+          } catch (_) {}
         }
       }
     }
@@ -194,8 +136,84 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
     return dirs;
   }
 
-  Future<void> _scanDeviceFiles() async {
-    final category = context.read<AppState>().mediaBrowserCategory;
+  /// Pure non-blocking async directory walk — zero `Isolate.run` closure capture,
+  /// zero unsendable-object crashes on any Dart/Flutter version!
+  Future<List<_ScannedFileEntry>> _scanDirectoriesAsync(
+    List<String> dirPaths,
+    String category,
+    bool includeHidden,
+  ) async {
+    final results = <_ScannedFileEntry>[];
+    final seen = <String>{};
+    final visitedDirs = <String>{};
+    final maxDepth = includeHidden ? 4 : 3;
+    final sw = Stopwatch()..start();
+
+    Future<void> walk(Directory dir, int depth) async {
+      if (depth > maxDepth || results.length >= 450 || sw.elapsedMilliseconds > 8000) {
+        return;
+      }
+      if (!visitedDirs.add(dir.path)) return;
+      try {
+        await for (final entity in dir.list(recursive: false, followLinks: false)) {
+          if (results.length >= 450 || sw.elapsedMilliseconds > 8000) break;
+          final base = p.basename(entity.path);
+          if (!includeHidden &&
+              (base.startsWith('.') ||
+                  base == 'Android' ||
+                  base == 'cache' ||
+                  base == 'node_modules' ||
+                  base == 'System Volume Information')) {
+            continue;
+          }
+          if (entity is Directory) {
+            await walk(entity, depth + 1);
+          } else if (entity is File) {
+            if (seen.contains(entity.path)) continue;
+            final ext = p.extension(base).replaceFirst('.', '').toLowerCase();
+            final matches = (includeHidden && category == 'Files')
+                ? true
+                : switch (category) {
+                    'Videos' => _kVideoExts.contains(ext),
+                    'Photos' => _kPhotoExts.contains(ext),
+                    _ => !_kVideoExts.contains(ext) && !_kPhotoExts.contains(ext),
+                  };
+            if (!matches) continue;
+            seen.add(entity.path);
+            int size = 0;
+            int modMs = 0;
+            try {
+              final stat = await entity.stat();
+              size = stat.size;
+              modMs = stat.modified.millisecondsSinceEpoch;
+            } catch (_) {}
+            results.add(_ScannedFileEntry(
+              name: base,
+              path: entity.path,
+              folder: p.basename(p.dirname(entity.path)),
+              size: size,
+              ext: ext,
+              modifiedMs: modMs,
+            ));
+          }
+        }
+      } catch (_) {
+        // Ignore unreadable OS folders gracefully
+      }
+    }
+
+    for (final path in dirPaths) {
+      await walk(Directory(path), 0);
+    }
+    return results;
+  }
+
+  Future<void> _scanDeviceFiles({String? categoryOverride}) async {
+    final state = context.read<AppState>();
+    final category = categoryOverride ?? state.mediaBrowserCategory;
+    if (categoryOverride != null && state.mediaBrowserCategory != categoryOverride) {
+      state.mediaBrowserCategory = categoryOverride;
+    }
     final includeHidden = _showHiddenSystem;
     _loadedCategory = category;
     setState(() {
@@ -243,6 +261,7 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
               setState(() {
                 _allItems = fastItems;
                 _selectedFolder = 'All';
+                _selectedPaths.clear();
                 _loading = false;
               });
               return;
@@ -251,55 +270,44 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
         } catch (_) {}
       }
 
-      // Copy into pure local primitives so the isolate closure NEVER captures `this`.
-      final dirPaths = List<String>.from(await _candidateDirPaths(category, includeHidden));
-      final cat = category;
-      final hidden = includeHidden;
-      final rawMaps = await Isolate.run<List<Map<String, dynamic>>>(
-        () => _scanDeviceFilesTopLevel(dirPaths, cat, hidden),
-      ).timeout(const Duration(seconds: 10));
-
-      final entries = rawMaps
-          .map((m) => _ScannedFileEntry(
-                name: (m['name'] as String?) ?? '',
-                path: (m['path'] as String?) ?? '',
-                folder: (m['folder'] as String?) ?? '',
-                size: (m['size'] as int?) ?? 0,
-                ext: (m['ext'] as String?) ?? '',
-                modifiedMs: (m['modifiedMs'] as int?) ?? 0,
-              ))
-          .toList();
+      final dirPaths = await _candidateDirPaths(category, includeHidden);
+      final entries = await _scanDirectoriesAsync(dirPaths, category, includeHidden);
 
       if (mounted) {
         setState(() {
           _allItems = entries;
           _selectedFolder = 'All';
+          _selectedPaths.clear();
           _loading = false;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = 'Could not load $category right now. Please try again.';
+          _error = '$e';
           _loading = false;
         });
       }
     }
   }
 
-  List<String> get _folders {
-    final set = <String>{};
+  Map<String, int> get _folderCounts {
+    final counts = <String, int>{'All': _allItems.length};
     for (final item in _allItems) {
-      set.add(item.folder);
+      counts[item.folder] = (counts[item.folder] ?? 0) + 1;
     }
-    final list = set.toList()..sort();
-    return ['All', ...list];
+    return counts;
   }
 
   List<_ScannedFileEntry> get _filteredAndSorted {
-    final list = _selectedFolder == 'All'
-        ? List<_ScannedFileEntry>.from(_allItems)
-        : _allItems.where((e) => e.folder == _selectedFolder).toList();
+    final q = _search.trim().toLowerCase();
+    final list = _allItems.where((e) {
+      if (_selectedFolder != 'All' && e.folder != _selectedFolder) return false;
+      if (q.isNotEmpty && !e.name.toLowerCase().contains(q) && !e.folder.toLowerCase().contains(q)) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     switch (_sortOption) {
       case MediaSortOption.newest:
@@ -314,127 +322,344 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
     return list;
   }
 
-  (IconData icon, Color bg, Color fg) _categoryVisual(String category) {
-    return switch (category) {
-      'Videos' => (Icons.play_circle_filled_rounded, LocoColors.videoTileBg, LocoColors.videoTileAccent),
-      'Photos' => (Icons.image_rounded, LocoColors.photoTileBg, LocoColors.photoTileAccent),
-      _ => (Icons.folder_rounded, LocoColors.filesTileBg, LocoColors.filesTileAccent),
-    };
-  }
-
-  Widget _buildMediaGrid(
-    BuildContext context,
-    List<_ScannedFileEntry> items,
-    String category,
-    Color accent,
-    Color soft,
-    bool isWide,
-  ) {
-    return GridView.builder(
-      padding: const EdgeInsets.only(bottom: 72),
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: isWide ? 185 : 165,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.9,
+  Widget _buildCategoryTabs(BuildContext context, String active, Color accent, bool isDark) {
+    final tabs = [
+      (id: 'Videos', icon: Icons.play_arrow_rounded),
+      (id: 'Photos', icon: Icons.image_outlined),
+      (id: 'Files', icon: Icons.folder_outlined),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.black.withValues(alpha: 0.045),
+        borderRadius: BorderRadius.circular(11),
       ),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final isChecked = _selectedPaths.contains(item.path);
-        final isPhoto = _kPhotoExts.contains(item.ext);
-        return InkWell(
-          onTap: () => showInAppFileViewer(
-            context,
-            filePath: item.path,
-            fileName: item.name,
-            fileSize: item.size,
-          ),
-          borderRadius: BorderRadius.circular(18),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(
-              color: isChecked ? soft : Theme.of(context).cardTheme.color,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: isChecked ? accent : Theme.of(context).dividerColor,
-                width: isChecked ? 1.7 : 1,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final t in tabs)
+            InkWell(
+              onTap: () {
+                if (active != t.id) _scanDeviceFiles(categoryOverride: t.id);
+              },
+              borderRadius: BorderRadius.circular(8),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: active == t.id
+                      ? Theme.of(context).cardTheme.color
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: active == t.id
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                            blurRadius: 6,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      t.icon,
+                      size: 15,
+                      color: active == t.id
+                          ? accent
+                          : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.58),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      t.id,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: active == t.id
+                            ? Theme.of(context).colorScheme.onSurface
+                            : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openPreviewAt(List<_ScannedFileEntry> items, int index) async {
+    final previewItems = items
+        .map(
+          (f) => PreviewFileItem(
+            id: f.path,
+            fileName: f.name,
+            localPath: f.path,
+            fileSize: f.size,
+          ),
+        )
+        .toList();
+    await showInAppFileViewer(
+      context,
+      items: previewItems,
+      initialIndex: index,
+      selectedIds: _selectedPaths,
+      onToggleSelect: (pItem) {
+        setState(() {
+          if (_selectedPaths.contains(pItem.id)) {
+            _selectedPaths.remove(pItem.id);
+          } else {
+            _selectedPaths.add(pItem.id);
+          }
+        });
+      },
+    );
+  }
+
+  Widget _buildGrid(
+    BuildContext context,
+    List<_ScannedFileEntry> items,
+    Color accent,
+    bool isDark,
+    bool isWide,
+  ) {
+    final onSurf = Theme.of(context).colorScheme.onSurface;
+    return GridView.builder(
+      padding: EdgeInsets.only(bottom: _selectedPaths.isNotEmpty ? 84 : 20),
+      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: isWide ? 190 : 170,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 0.92,
+      ),
+      itemCount: items.length,
+      itemBuilder: (ctx, i) {
+        final item = items[i];
+        final checked = _selectedPaths.contains(item.path);
+        final extLabel = item.ext.isEmpty ? 'FILE' : item.ext.toUpperCase();
+        return InkWell(
+          onTap: () => _openPreviewAt(items, i),
+          onLongPress: () => setState(() {
+            if (checked) {
+              _selectedPaths.remove(item.path);
+            } else {
+              _selectedPaths.add(item.path);
+            }
+          }),
+          borderRadius: BorderRadius.circular(14),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardTheme.color,
+              borderRadius: BorderRadius.circular(14),
+              border: checked ? Border.all(color: accent, width: 2) : null,
+              boxShadow: LocoTheme.softShadow(
+                isDark,
+                elevated: checked,
+                accentGlow: checked ? accent : null,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: isPhoto
-                            ? Image.file(
-                                File(item.path),
-                                fit: BoxFit.cover,
-                                cacheWidth: 260,
-                                errorBuilder: (_, __, ___) => Center(
-                                  child: FileCategoryBadge(fileName: item.name, size: 52),
-                                ),
-                              )
-                            : Container(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurface
-                                    .withValues(alpha: 0.045),
-                                child: Center(
-                                  child: FileCategoryBadge(fileName: item.name, size: 52),
-                                ),
-                              ),
+                      Container(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.03)
+                            : Colors.black.withValues(alpha: 0.025),
+                        child: NativeFileThumbnail(
+                          filePath: item.path,
+                          fileName: item.name,
+                          badgeSize: 46,
+                        ),
                       ),
                       Positioned(
-                        top: 6,
-                        right: 6,
+                        left: 8,
+                        bottom: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.62),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            extLabel,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              letterSpacing: 0.6,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 7,
+                        right: 7,
                         child: GestureDetector(
                           onTap: () => setState(() {
-                            if (isChecked) {
+                            if (checked) {
                               _selectedPaths.remove(item.path);
                             } else {
                               _selectedPaths.add(item.path);
                             }
                           }),
-                          child: Container(
-                            width: 26,
-                            height: 26,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            width: 24,
+                            height: 24,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: isChecked ? accent : Colors.black45,
+                              color: checked
+                                  ? accent
+                                  : Colors.black.withValues(alpha: 0.42),
                               border: Border.all(
-                                color: isChecked ? accent : Colors.white70,
+                                color: checked ? accent : Colors.white.withValues(alpha: 0.7),
                                 width: 1.4,
                               ),
                             ),
-                            child: Icon(
-                              Icons.check_rounded,
-                              size: 16,
-                              color: isChecked ? LocoColors.mainText : Colors.white,
-                            ),
+                            child: checked
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    size: 14,
+                                    color: ThemeData.estimateBrightnessForColor(accent) ==
+                                            Brightness.dark
+                                        ? Colors.white
+                                        : LocoColors.mainText,
+                                  )
+                                : null,
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${item.folder} • ${formatBytes(item.size)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: onSurf.withValues(alpha: 0.50),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                Text(
-                  '${item.folder} • ${formatBytes(item.size)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildList(
+    BuildContext context,
+    List<_ScannedFileEntry> items,
+    Color accent,
+    bool isDark,
+  ) {
+    final onSurf = Theme.of(context).colorScheme.onSurface;
+    return ListView.builder(
+      padding: EdgeInsets.only(bottom: _selectedPaths.isNotEmpty ? 84 : 20),
+      itemCount: items.length,
+      itemBuilder: (ctx, i) {
+        final item = items[i];
+        final checked = _selectedPaths.contains(item.path);
+        return InkWell(
+          onTap: () => _openPreviewAt(items, i),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: checked ? accent.withValues(alpha: isDark ? 0.14 : 0.10) : Colors.transparent,
+              border: Border(
+                bottom: BorderSide(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : Colors.black.withValues(alpha: 0.05),
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: NativeFileThumbnail(
+                      filePath: item.path,
+                      fileName: item.name,
+                      width: 40,
+                      height: 40,
+                      badgeSize: 38,
+                      showVideoBadge: false,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    item.folder,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: onSurf.withValues(alpha: 0.50)),
+                  ),
+                ),
+                SizedBox(
+                  width: 74,
+                  child: Text(
+                    formatBytes(item.size),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: onSurf.withValues(alpha: 0.62),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Checkbox(
+                  value: checked,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      _selectedPaths.add(item.path);
+                    } else {
+                      _selectedPaths.remove(item.path);
+                    }
+                  }),
                 ),
               ],
             ),
@@ -451,11 +676,16 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final accent = theme.colorScheme.primary;
-    final soft = theme.colorScheme.secondary;
-    final isWide = MediaQuery.of(context).size.width >= 720;
-    final (catIcon, catBg, catFg) = _categoryVisual(category);
+    final onSurf = theme.colorScheme.onSurface;
+    final isWide = MediaQuery.of(context).size.width >= 820;
     final items = _filteredAndSorted;
-    final folders = _folders;
+    final counts = _folderCounts;
+    final folderNames = counts.keys.toList()
+      ..sort((a, b) {
+        if (a == 'All') return -1;
+        if (b == 'All') return 1;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
 
     final selectedFiles = _allItems
         .where((f) => _selectedPaths.contains(f.path))
@@ -467,353 +697,412 @@ class _DeviceMediaScreenState extends State<DeviceMediaScreen> {
               extension: f.ext,
             ))
         .toList();
+    final selectedBytes = selectedFiles.fold<int>(0, (s, f) => s + f.size);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: selectedFiles.isEmpty
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: () => state.openSend(preselected: selectedFiles),
-              backgroundColor: accent,
-              foregroundColor: LocoColors.mainText,
-              icon: const Icon(Icons.send_rounded),
-              label: Text('Send (${selectedFiles.length})'),
-            ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1480),
-          child: Padding(
-            padding: EdgeInsets.all(isWide ? 22 : 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Creative gradient category hero header
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isWide ? 20 : 14,
-                    vertical: isWide ? 16 : 12,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: isDark
-                          ? [
-                              Color.lerp(const Color(0xFF131823), catFg, 0.16)!,
-                              const Color(0xFF0E121A),
-                            ]
-                          : [
-                              Color.lerp(Colors.white, catBg, 0.85)!,
-                              Colors.white,
-                            ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: catFg.withValues(alpha: isDark ? 0.30 : 0.22),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: isWide ? 50 : 42,
-                        height: isWide ? 50 : 42,
-                        decoration: BoxDecoration(
-                          color: catFg.withValues(alpha: isDark ? 0.20 : 0.14),
-                          borderRadius: BorderRadius.circular(15),
+      body: Stack(
+        children: [
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1480),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(isWide ? 24 : 14, isWide ? 14 : 10, isWide ? 24 : 14, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Sharp editorial header — zero sloppy gradient pill box!
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Text(
+                          category,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontSize: isWide ? 28 : 22,
+                            letterSpacing: -0.5,
+                          ),
                         ),
-                        child: Icon(catIcon, color: catFg, size: isWide ? 26 : 22),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  category,
-                                  style: theme.textTheme.headlineSmall?.copyWith(
-                                    fontSize: isWide ? 24 : 20,
+                        const SizedBox(width: 10),
+                        if (!_loading)
+                          Text(
+                            '${items.length} items',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: onSurf.withValues(alpha: 0.48),
+                            ),
+                          ),
+                        const Spacer(),
+                        if (isWide) ...[
+                          _buildCategoryTabs(context, category, accent, isDark),
+                          const SizedBox(width: 12),
+                        ],
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _gridMode = !_gridMode),
+                          icon: Icon(
+                            _gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                            size: 20,
+                          ),
+                          tooltip: _gridMode ? 'List view' : 'Grid view',
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() => _showHiddenSystem = !_showHiddenSystem);
+                            _scanDeviceFiles();
+                          },
+                          icon: Icon(
+                            _showHiddenSystem
+                                ? Icons.visibility_rounded
+                                : Icons.visibility_off_outlined,
+                            color: _showHiddenSystem ? accent : null,
+                            size: 20,
+                          ),
+                          tooltip: _showHiddenSystem
+                              ? 'Hide hidden & system files'
+                              : 'Show hidden & system files',
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _scanDeviceFiles,
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                          tooltip: 'Rescan',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    if (!isWide) ...[
+                      _buildCategoryTabs(context, category, accent, isDark),
+                      const SizedBox(height: 10),
+                    ],
+
+                    // Clean inline filter bar: search + sort
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 38,
+                            child: TextField(
+                              controller: _searchCtrl,
+                              onChanged: (v) => setState(() => _search = v),
+                              style: const TextStyle(fontSize: 13),
+                              decoration: InputDecoration(
+                                hintText: 'Filter $category by name or folder...',
+                                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                                suffixIcon: _search.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.close_rounded, size: 16),
+                                        onPressed: () {
+                                          _searchCtrl.clear();
+                                          setState(() => _search = '');
+                                        },
+                                      )
+                                    : null,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                                filled: true,
+                                fillColor: isDark
+                                    ? Colors.white.withValues(alpha: 0.045)
+                                    : Colors.black.withValues(alpha: 0.035),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: BorderSide(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.black.withValues(alpha: 0.08),
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                if (!_loading)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 2.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: catFg.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      '${items.length}',
-                                      style: TextStyle(fontSize: 12, color: catFg),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            Text(
-                              _showHiddenSystem
-                                  ? 'Showing hidden & system folders'
-                                  : 'Tap any item to preview • Select to send',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (isWide) ...[
-                        DropdownButton<MediaSortOption>(
-                          value: _sortOption,
-                          underline: const SizedBox.shrink(),
-                          items: const [
-                            DropdownMenuItem(value: MediaSortOption.newest, child: Text('Newest')),
-                            DropdownMenuItem(value: MediaSortOption.oldest, child: Text('Oldest')),
-                            DropdownMenuItem(value: MediaSortOption.nameAsc, child: Text('Name A–Z')),
-                            DropdownMenuItem(value: MediaSortOption.largest, child: Text('Largest')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setState(() => _sortOption = v);
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      IconButton(
-                        onPressed: () => setState(() => _gridMode = !_gridMode),
-                        icon: Icon(
-                          _gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
-                          size: 20,
-                        ),
-                        tooltip: _gridMode ? 'List view' : 'Grid view',
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          setState(() => _showHiddenSystem = !_showHiddenSystem);
-                          _scanDeviceFiles();
-                        },
-                        icon: Icon(
-                          _showHiddenSystem
-                              ? Icons.visibility_rounded
-                              : Icons.visibility_off_outlined,
-                          color: _showHiddenSystem ? accent : null,
-                          size: 20,
-                        ),
-                        tooltip: _showHiddenSystem
-                            ? 'Hide hidden & system files'
-                            : 'Show hidden & system files',
-                      ),
-                      IconButton(
-                        onPressed: _scanDeviceFiles,
-                        icon: const Icon(Icons.refresh_rounded, size: 20),
-                        tooltip: 'Rescan',
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // Folder Filter Chips (+ sort on mobile)
-                if (!_loading && (folders.length > 1 || !isWide))
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        if (!isWide) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: theme.cardTheme.color,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: theme.dividerColor),
-                            ),
-                            child: DropdownButton<MediaSortOption>(
-                              value: _sortOption,
-                              underline: const SizedBox.shrink(),
-                              isDense: true,
-                              items: const [
-                                DropdownMenuItem(value: MediaSortOption.newest, child: Text('Newest', style: TextStyle(fontSize: 12.5))),
-                                DropdownMenuItem(value: MediaSortOption.oldest, child: Text('Oldest', style: TextStyle(fontSize: 12.5))),
-                                DropdownMenuItem(value: MediaSortOption.nameAsc, child: Text('A–Z', style: TextStyle(fontSize: 12.5))),
-                                DropdownMenuItem(value: MediaSortOption.largest, child: Text('Largest', style: TextStyle(fontSize: 12.5))),
-                              ],
-                              onChanged: (v) {
-                                if (v != null) setState(() => _sortOption = v);
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        for (final folder in folders) ...[
-                          ChoiceChip(
-                            label: Text(
-                              folder == 'All' ? 'All Folders' : folder,
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                            selected: _selectedFolder == folder,
-                            selectedColor: soft,
-                            onSelected: (_) => setState(() => _selectedFolder = folder),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 12),
-
-                Expanded(
-                  child: _loading
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircularProgressIndicator(color: catFg),
-                              const SizedBox(height: 12),
-                              Text('Scanning $category...', style: theme.textTheme.bodyMedium),
-                            ],
-                          ),
-                        )
-                      : _error != null
-                          ? Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 380),
-                                child: Card(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.folder_off_outlined,
-                                          size: 40,
-                                          color: LocoColors.error,
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Text(_error!, textAlign: TextAlign.center),
-                                        const SizedBox(height: 14),
-                                        ElevatedButton.icon(
-                                          onPressed: _scanDeviceFiles,
-                                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                                          label: const Text('Try Again'),
-                                        ),
-                                      ],
-                                    ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                  borderSide: BorderSide(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.08)
+                                        : Colors.black.withValues(alpha: 0.08),
                                   ),
                                 ),
                               ),
-                            )
-                          : items.isEmpty
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.045)
+                                : Colors.black.withValues(alpha: 0.035),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: DropdownButton<MediaSortOption>(
+                            value: _sortOption,
+                            underline: const SizedBox.shrink(),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 12.5,
+                              color: onSurf,
+                            ),
+                            items: const [
+                              DropdownMenuItem(value: MediaSortOption.newest, child: Text('Newest')),
+                              DropdownMenuItem(value: MediaSortOption.oldest, child: Text('Oldest')),
+                              DropdownMenuItem(value: MediaSortOption.nameAsc, child: Text('Name A–Z')),
+                              DropdownMenuItem(value: MediaSortOption.largest, child: Text('Largest')),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) setState(() => _sortOption = v);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Subtle hairline separator
+                    Container(
+                      height: 1,
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : Colors.black.withValues(alpha: 0.06),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Body: Folder rail + content on wide desktop, chips + content on mobile
+                    Expanded(
+                      child: _loading
+                          ? const Center(child: CircularProgressIndicator())
+                          : _error != null
                               ? Center(
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(
-                                        catIcon,
-                                        size: 44,
-                                        color: catFg.withValues(alpha: 0.45),
-                                      ),
+                                      const Icon(Icons.error_outline_rounded,
+                                          size: 36, color: LocoColors.error),
                                       const SizedBox(height: 10),
-                                      Text(
-                                        'No $category found in device folders.',
-                                        style: theme.textTheme.bodyMedium,
+                                      Text('Failed to scan $category'),
+                                      const SizedBox(height: 4),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                                        child: Text(
+                                          _error!,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: onSurf.withValues(alpha: 0.55),
+                                          ),
+                                        ),
                                       ),
-                                      const SizedBox(height: 10),
-                                      OutlinedButton.icon(
-                                        onPressed: () {
-                                          setState(() => _showHiddenSystem = true);
-                                          _scanDeviceFiles();
-                                        },
-                                        icon: const Icon(Icons.visibility_rounded, size: 17),
-                                        label: const Text('Include Hidden & System Folders'),
+                                      const SizedBox(height: 12),
+                                      ElevatedButton.icon(
+                                        onPressed: _scanDeviceFiles,
+                                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                                        label: const Text('Retry'),
                                       ),
                                     ],
                                   ),
                                 )
-                              : _gridMode
-                                  ? _buildMediaGrid(context, items, category, accent, soft, isWide)
-                                  : ListView.separated(
-                                      padding: const EdgeInsets.only(bottom: 72),
-                                      itemCount: items.length,
-                                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                                      itemBuilder: (context, index) {
-                                        final item = items[index];
-                                        final isChecked = _selectedPaths.contains(item.path);
-                                        final isPhoto = _kPhotoExts.contains(item.ext);
-                                        return Card(
-                                          child: ListTile(
-                                            contentPadding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 6,
-                                            ),
-                                            onTap: () => showInAppFileViewer(
-                                              context,
-                                              filePath: item.path,
-                                              fileName: item.name,
-                                              fileSize: item.size,
-                                            ),
-                                            leading: isPhoto
-                                                ? ClipRRect(
-                                                    borderRadius: BorderRadius.circular(10),
-                                                    child: Image.file(
-                                                      File(item.path),
-                                                      width: 46,
-                                                      height: 46,
-                                                      fit: BoxFit.cover,
-                                                      cacheWidth: 120,
-                                                      errorBuilder: (_, __, ___) =>
-                                                          FileCategoryBadge(fileName: item.name),
+                              : isWide
+                                  ? Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        SizedBox(
+                                          width: 190,
+                                          child: ListView(
+                                            children: [
+                                              for (final folder in folderNames)
+                                                InkWell(
+                                                  onTap: () =>
+                                                      setState(() => _selectedFolder = folder),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  child: Container(
+                                                    margin: const EdgeInsets.only(bottom: 3),
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 8,
                                                     ),
-                                                  )
-                                                : FileCategoryBadge(fileName: item.name),
-                                            title: Text(
-                                              item.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            subtitle: Text('${item.folder} • ${formatBytes(item.size)}'),
-                                            trailing: IconButton(
-                                              tooltip: isChecked ? 'Deselect' : 'Select for transfer',
-                                              onPressed: () {
-                                                setState(() {
-                                                  if (isChecked) {
-                                                    _selectedPaths.remove(item.path);
-                                                  } else {
-                                                    _selectedPaths.add(item.path);
-                                                  }
-                                                });
-                                              },
-                                              icon: Container(
-                                                width: 26,
-                                                height: 26,
-                                                decoration: BoxDecoration(
-                                                  color: isChecked ? accent : soft,
-                                                  borderRadius: BorderRadius.circular(8),
-                                                  border: Border.all(
-                                                    color: isChecked ? accent : theme.dividerColor,
+                                                    decoration: BoxDecoration(
+                                                      color: _selectedFolder == folder
+                                                          ? accent.withValues(
+                                                              alpha: isDark ? 0.16 : 0.12)
+                                                          : Colors.transparent,
+                                                      borderRadius: BorderRadius.circular(10),
+                                                    ),
+                                                    child: Row(
+                                                      children: [
+                                                        Icon(
+                                                          folder == 'All'
+                                                              ? Icons.layers_outlined
+                                                              : Icons.folder_outlined,
+                                                          size: 16,
+                                                          color: _selectedFolder == folder
+                                                              ? accent
+                                                              : onSurf.withValues(alpha: 0.5),
+                                                        ),
+                                                        const SizedBox(width: 9),
+                                                        Expanded(
+                                                          child: Text(
+                                                            folder == 'All' ? 'All Folders' : folder,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 12.5,
+                                                              color: _selectedFolder == folder
+                                                                  ? onSurf
+                                                                  : onSurf.withValues(alpha: 0.68),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        Text(
+                                                          '${counts[folder] ?? 0}',
+                                                          style: TextStyle(
+                                                            fontSize: 11,
+                                                            color: onSurf.withValues(alpha: 0.42),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
-                                                child: isChecked
-                                                    ? const Icon(
-                                                        Icons.check_rounded,
-                                                        size: 18,
-                                                        color: LocoColors.mainText,
-                                                      )
-                                                    : null,
-                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        Container(
+                                          width: 1,
+                                          margin: const EdgeInsets.symmetric(horizontal: 16),
+                                          color: isDark
+                                              ? Colors.white.withValues(alpha: 0.06)
+                                              : Colors.black.withValues(alpha: 0.06),
+                                        ),
+                                        Expanded(
+                                          child: items.isEmpty
+                                              ? Center(
+                                                  child: Text(
+                                                    'No matching $category found.',
+                                                    style: TextStyle(
+                                                      color: onSurf.withValues(alpha: 0.55),
+                                                    ),
+                                                  ),
+                                                )
+                                              : (_gridMode
+                                                  ? _buildGrid(context, items, accent, isDark, true)
+                                                  : _buildList(context, items, accent, isDark)),
+                                        ),
+                                      ],
+                                    )
+                                  : Column(
+                                      children: [
+                                        if (folderNames.length > 1)
+                                          SizedBox(
+                                            height: 36,
+                                            child: ListView.separated(
+                                              scrollDirection: Axis.horizontal,
+                                              itemCount: folderNames.length,
+                                              separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                              itemBuilder: (ctx, idx) {
+                                                final f = folderNames[idx];
+                                                final sel = _selectedFolder == f;
+                                                return ChoiceChip(
+                                                  label: Text(
+                                                    f == 'All' ? 'All (${counts[f]})' : f,
+                                                    style: const TextStyle(fontSize: 12),
+                                                  ),
+                                                  selected: sel,
+                                                  onSelected: (_) =>
+                                                      setState(() => _selectedFolder = f),
+                                                );
+                                              },
                                             ),
                                           ),
-                                        );
-                                      },
+                                        if (folderNames.length > 1) const SizedBox(height: 10),
+                                        Expanded(
+                                          child: items.isEmpty
+                                              ? Center(
+                                                  child: Text(
+                                                    'No matching $category found.',
+                                                    style: TextStyle(
+                                                      color: onSurf.withValues(alpha: 0.55),
+                                                    ),
+                                                  ),
+                                                )
+                                              : (_gridMode
+                                                  ? _buildGrid(
+                                                      context, items, accent, isDark, false)
+                                                  : _buildList(context, items, accent, isDark)),
+                                        ),
+                                      ],
                                     ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
+
+          // Sleek floating bottom selection dock
+          if (selectedFiles.isNotEmpty)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 16,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Color.lerp(Theme.of(context).cardTheme.color!, Colors.white, 0.08)
+                        : const Color(0xFF171717),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: accent.withValues(alpha: 0.45)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${selectedFiles.length} selected • ${formatBytes(selectedBytes)}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      ),
+                      const SizedBox(width: 12),
+                      TextButton(
+                        onPressed: () => setState(() => _selectedPaths.clear()),
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white70,
+                          minimumSize: const Size(0, 34),
+                        ),
+                        child: const Text('Clear'),
+                      ),
+                      const SizedBox(width: 6),
+                      ElevatedButton.icon(
+                        onPressed: () => state.openSend(preselected: selectedFiles),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor:
+                              ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+                                  ? Colors.white
+                                  : LocoColors.mainText,
+                          minimumSize: const Size(0, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                        ),
+                        icon: const Icon(Icons.send_rounded, size: 16),
+                        label: const Text('Send'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

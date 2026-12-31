@@ -15,8 +15,11 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.view.Display
@@ -308,6 +311,70 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     } else {
                         scanMediaFileForGallery(path, mainHandler, result)
+                    }
+                }
+                "getPdfPageCount" -> {
+                    val path = call.arguments as? String ?: ""
+                    thread(name = "loco-pdf-count") {
+                        var pfd: ParcelFileDescriptor? = null
+                        var renderer: PdfRenderer? = null
+                        val count = try {
+                            val file = File(path)
+                            if (file.exists()) {
+                                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                                renderer = PdfRenderer(pfd)
+                                renderer.pageCount
+                            } else 0
+                        } catch (_: Exception) {
+                            0
+                        } finally {
+                            try { renderer?.close() } catch (_: Exception) {}
+                            try { pfd?.close() } catch (_: Exception) {}
+                        }
+                        mainHandler.post { result.success(count) }
+                    }
+                }
+                "renderPdfPage" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val path = (args?.get("path") as? String) ?: ""
+                    val pageIndex = (args?.get("page") as? Number)?.toInt() ?: 0
+                    val maxWidth = ((args?.get("maxWidth") as? Number)?.toInt() ?: 1200).coerceIn(320, 1800)
+                    thread(name = "loco-pdf-render") {
+                        var pfd: ParcelFileDescriptor? = null
+                        var renderer: PdfRenderer? = null
+                        var page: PdfRenderer.Page? = null
+                        var bmp: Bitmap? = null
+                        val bytes: ByteArray? = try {
+                            val file = File(path)
+                            if (!file.exists()) null
+                            else {
+                                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                                renderer = PdfRenderer(pfd)
+                                if (pageIndex < 0 || pageIndex >= renderer.pageCount) null
+                                else {
+                                    page = renderer.openPage(pageIndex)
+                                    val srcW = page.width.coerceAtLeast(1)
+                                    val srcH = page.height.coerceAtLeast(1)
+                                    val scale = maxWidth.toFloat() / srcW.toFloat()
+                                    val outW = maxWidth
+                                    val outH = (srcH * scale).toInt().coerceIn(1, 3200)
+                                    bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                                    bmp.eraseColor(Color.WHITE)
+                                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    val out = ByteArrayOutputStream(64 * 1024)
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                    out.toByteArray()
+                                }
+                            }
+                        } catch (_: Exception) {
+                            null
+                        } finally {
+                            try { page?.close() } catch (_: Exception) {}
+                            try { renderer?.close() } catch (_: Exception) {}
+                            try { pfd?.close() } catch (_: Exception) {}
+                            try { bmp?.recycle() } catch (_: Exception) {}
+                        }
+                        mainHandler.post { result.success(bytes) }
                     }
                 }
                 "dispatchRemoteInput" -> {
@@ -1552,11 +1619,35 @@ class MainActivity : FlutterActivity() {
         return try {
             val file = File(path)
             if (!file.exists()) return null
-            val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val ext = file.extension.lowercase()
+            val bmp: Bitmap? = if (ext == "pdf") {
+                var pfd: ParcelFileDescriptor? = null
+                var renderer: PdfRenderer? = null
+                var page: PdfRenderer.Page? = null
+                try {
+                    pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    renderer = PdfRenderer(pfd)
+                    if (renderer.pageCount > 0) {
+                        page = renderer.openPage(0)
+                        val w = 320
+                        val h = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * w).toInt().coerceIn(64, 520)
+                        val pdfBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        pdfBmp.eraseColor(Color.WHITE)
+                        page.render(pdfBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        pdfBmp
+                    } else null
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    try { page?.close() } catch (_: Exception) {}
+                    try { renderer?.close() } catch (_: Exception) {}
+                    try { pfd?.close() } catch (_: Exception) {}
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 if (isVideo) {
-                    ThumbnailUtils.createVideoThumbnail(file, Size(160, 160), null)
+                    ThumbnailUtils.createVideoThumbnail(file, Size(320, 320), null)
                 } else {
-                    ThumbnailUtils.createImageThumbnail(file, Size(160, 160), null)
+                    ThumbnailUtils.createImageThumbnail(file, Size(320, 320), null)
                 }
             } else {
                 if (isVideo) {
@@ -1565,7 +1656,7 @@ class MainActivity : FlutterActivity() {
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(path, opts)
                     var sample = 1
-                    while (opts.outWidth / sample > 320 || opts.outHeight / sample > 320) {
+                    while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
                         sample *= 2
                     }
                     val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -1574,7 +1665,7 @@ class MainActivity : FlutterActivity() {
             }
             if (bmp == null) return null
             val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 65, out)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
             bmp.recycle()
             out.toByteArray()
         } catch (_: Exception) {

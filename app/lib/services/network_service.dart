@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import 'security_service.dart';
+import 'win32_native_service.dart';
 
 class IncomingTransferPrompt {
   final DeviceInfoModel sender;
@@ -1605,6 +1606,21 @@ class NetworkService {
           });
           if (bytes != null && bytes.isNotEmpty) {
             out[filePath] = base64Encode(bytes);
+          }
+        } else if (Platform.isWindows) {
+          final shellBytes = await Win32NativeService.getFileThumbnail(filePath, size: 256);
+          if (shellBytes != null && shellBytes.isNotEmpty) {
+            out[filePath] = base64Encode(shellBytes);
+          } else if (!isVideo) {
+            final b64 = await Isolate.run(() {
+              final f = File(filePath);
+              if (!f.existsSync() || f.lengthSync() > 25 * 1024 * 1024) return null;
+              final decoded = img.decodeImage(f.readAsBytesSync());
+              if (decoded == null) return null;
+              final thumb = img.copyResize(decoded, width: decoded.width >= decoded.height ? 256 : -1, height: decoded.height > decoded.width ? 256 : -1);
+              return base64Encode(img.encodeJpg(thumb, quality: 78));
+            });
+            if (b64 != null) out[filePath] = b64;
           }
         } else if (!isVideo) {
           final b64 = await Isolate.run(() {

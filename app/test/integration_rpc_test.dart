@@ -97,7 +97,7 @@ void main() {
       final thumbBytes = base64Decode(thumbs[imgFile.path]!);
       final decodedThumb = img.decodeJpg(thumbBytes);
       expect(decodedThumb, isNotNull);
-      expect(decodedThumb!.width, 120);
+      expect(decodedThumb!.width, 256);
 
       // 4. Screen Mirror Request -> Accept -> Frame Streaming
       final mirrorOk = await netA.requestScreenMirror(targetB);

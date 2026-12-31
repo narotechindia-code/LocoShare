@@ -1692,14 +1692,19 @@ class AppState extends ChangeNotifier {
   }
 
   // Send files to one or multiple recipients
-  Future<List<TransferRecord>> sendPendingFilesTo(List<DeviceInfoModel> recipients) async {
-    if (_pendingFiles.isEmpty || recipients.isEmpty) return [];
+  Future<List<TransferRecord>> sendPendingFilesTo(
+    List<DeviceInfoModel> recipients, {
+    List<PendingTransferFile>? overrideFiles,
+  }) async {
+    final files = overrideFiles != null
+        ? List<PendingTransferFile>.from(overrideFiles)
+        : List<PendingTransferFile>.from(_pendingFiles);
+    if (files.isEmpty || recipients.isEmpty) return [];
     isSending = true;
     _cancelSendRequested = false;
     sendProgress = 0;
     currentSpeedBps = 0;
     final results = <TransferRecord>[];
-    final files = List<PendingTransferFile>.from(_pendingFiles);
     final totalBytes = files.fold<int>(0, (s, f) => s + f.size) * recipients.length;
     int completedBytes = 0;
 
@@ -1808,7 +1813,7 @@ class AppState extends ChangeNotifier {
 
       final allOk = results.every((r) => r.status == TransferStatus.completed);
       if (allOk && results.isNotEmpty) {
-        _pendingFiles.clear();
+        if (overrideFiles == null) _pendingFiles.clear();
         await platform.showNotification(
           title: 'Transfer Complete',
           body: 'Sent ${files.length} file(s) to ${recipients.length} device(s)',

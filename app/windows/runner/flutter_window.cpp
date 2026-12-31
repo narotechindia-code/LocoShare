@@ -2,6 +2,8 @@
 
 #include <ole2.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <wincodec.h>
 
 #include <atomic>
 #include <optional>
@@ -12,6 +14,89 @@
 
 namespace {
 constexpr UINT kWmBtHfpEvent = WM_APP + 201;
+
+std::vector<uint8_t> ExtractShellThumbnailJpeg(const std::wstring& path, int size) {
+  std::vector<uint8_t> out;
+  if (path.empty()) return out;
+  const int target = (size < 64) ? 64 : ((size > 512) ? 512 : size);
+
+  IShellItemImageFactory* factory = nullptr;
+  HRESULT hr = ::SHCreateItemFromParsingName(
+      path.c_str(), nullptr, IID_PPV_ARGS(&factory));
+  if (FAILED(hr) || !factory) return out;
+
+  HBITMAP hbmp = nullptr;
+  SIZE sz{target, target};
+  hr = factory->GetImage(sz, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &hbmp);
+  if (FAILED(hr) || !hbmp) {
+    // Fallback for videos/images without cached thumbnail provider
+    hr = factory->GetImage(sz, SIIGBF_RESIZETOFIT, &hbmp);
+  }
+  factory->Release();
+  if (FAILED(hr) || !hbmp) return out;
+
+  IWICImagingFactory* wic = nullptr;
+  hr = ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARGS(&wic));
+  if (FAILED(hr) || !wic) {
+    ::DeleteObject(hbmp);
+    return out;
+  }
+
+  IWICBitmap* wic_bmp = nullptr;
+  hr = wic->CreateBitmapFromHBITMAP(hbmp, nullptr, WICBitmapIgnoreAlpha, &wic_bmp);
+  ::DeleteObject(hbmp);
+  if (FAILED(hr) || !wic_bmp) {
+    wic->Release();
+    return out;
+  }
+
+  IStream* stream = nullptr;
+  hr = ::CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+  if (SUCCEEDED(hr) && stream) {
+    IWICBitmapEncoder* encoder = nullptr;
+    if (SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder)) && encoder) {
+      if (SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache))) {
+        IWICBitmapFrameEncode* frame = nullptr;
+        IPropertyBag2* props = nullptr;
+        if (SUCCEEDED(encoder->CreateNewFrame(&frame, &props)) && frame) {
+          if (props) {
+            PROPBAG2 opt{};
+            opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+            VARIANT val;
+            ::VariantInit(&val);
+            val.vt = VT_R4;
+            val.fltVal = 0.80f;
+            props->Write(1, &opt, &val);
+            props->Release();
+          }
+          if (SUCCEEDED(frame->Initialize(nullptr)) &&
+              SUCCEEDED(frame->WriteSource(wic_bmp, nullptr)) &&
+              SUCCEEDED(frame->Commit()) &&
+              SUCCEEDED(encoder->Commit())) {
+            HGLOBAL hmem = nullptr;
+            if (SUCCEEDED(::GetHGlobalFromStream(stream, &hmem)) && hmem) {
+              const SIZE_T len = ::GlobalSize(hmem);
+              const void* ptr = ::GlobalLock(hmem);
+              if (ptr && len > 0) {
+                const auto* b = static_cast<const uint8_t*>(ptr);
+                out.assign(b, b + len);
+              }
+              if (ptr) ::GlobalUnlock(hmem);
+            }
+          }
+          frame->Release();
+        }
+      }
+      encoder->Release();
+    }
+    stream->Release();
+  }
+
+  wic_bmp->Release();
+  wic->Release();
+  return out;
+}
 
 // Minimal COM IDataObject carrying CF_HDROP for native drag-out to Explorer / Desktop / apps.
 class HdropDataObject final : public IDataObject {
@@ -458,6 +543,26 @@ bool FlutterWindow::OnCreate() {
         } else if (method == "closeMirrorWindow") {
           if (mirror_window_) mirror_window_->Close();
           result->Success(flutter::EncodableValue(true));
+        } else if (method == "getFileThumbnail") {
+          std::string path;
+          int size = 256;
+          if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto it_p = args->find(flutter::EncodableValue("path"));
+            if (it_p != args->end()) {
+              if (auto* s = std::get_if<std::string>(&it_p->second)) path = *s;
+            }
+            auto it_s = args->find(flutter::EncodableValue("size"));
+            if (it_s != args->end()) {
+              if (auto* i = std::get_if<int32_t>(&it_s->second)) size = *i;
+              if (auto* i = std::get_if<int64_t>(&it_s->second)) size = static_cast<int>(*i);
+            }
+          }
+          auto jpeg = ExtractShellThumbnailJpeg(Utf8ToWide(path), size);
+          if (!jpeg.empty()) {
+            result->Success(flutter::EncodableValue(jpeg));
+          } else {
+            result->Success(flutter::EncodableValue());
+          }
         } else if (method == "checkWindowsPermissions") {
           bool mic = true;
           std::wstring mic_val;

@@ -29,8 +29,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _isDraggingHome = false;
+  bool _isDraggingHero = false;
 
-  Future<void> _handleHomeDrop(DropDoneDetails details, AppState state) async {
+  Future<List<PendingTransferFile>> _collectDroppedFiles(DropDoneDetails details) async {
     final dropped = <PendingTransferFile>[];
     for (final xfile in details.files) {
       final path = xfile.path;
@@ -60,6 +61,33 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     }
+    return dropped;
+  }
+
+  Future<void> _sendDroppedDirectlyToDevice(
+    DropDoneDetails details,
+    AppState state,
+    DeviceInfoModel target,
+  ) async {
+    final dropped = await _collectDroppedFiles(details);
+    if (dropped.isEmpty) return;
+    if (!mounted) return;
+    state.showResultToast('Sending ${dropped.length} file(s) directly to ${target.name}...');
+    final results = await state.sendPendingFilesTo([target], overrideFiles: dropped);
+    if (!mounted) return;
+    final ok = results.where((r) => r.status == TransferStatus.completed).length;
+    final fail = results.length - ok;
+    state.showResultToast(
+      fail == 0
+          ? 'Sent $ok file(s) to ${target.name}!'
+          : '$ok sent, $fail failed sending to ${target.name}.',
+      isSuccess: fail == 0,
+      isError: fail > 0,
+    );
+  }
+
+  Future<void> _handleHomeDrop(DropDoneDetails details, AppState state) async {
+    final dropped = await _collectDroppedFiles(details);
 
     if (dropped.isEmpty || !mounted) return;
     state.addPendingFiles(dropped);
@@ -127,41 +155,103 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Creative Ambient Wallpaper Hero Showcase (replaces flat box + white sticker image)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(26),
-                child: Container(
+              // Theme-native Hero Showcase — dropping files here sends DIRECTLY with zero modal!
+              DropTarget(
+                onDragEntered: (_) => setState(() => _isDraggingHero = true),
+                onDragExited: (_) => setState(() => _isDraggingHero = false),
+                onDragDone: (details) {
+                  setState(() => _isDraggingHero = false);
+                  if (activeDevice != null) {
+                    _sendDroppedDirectlyToDevice(details, state, activeDevice);
+                  } else {
+                    _handleHomeDrop(details, state);
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
                   width: double.infinity,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      colors: Theme.of(context).brightness == Brightness.dark
-                          ? [
-                              Color.lerp(const Color(0xFF0E131D), accent, 0.22)!,
-                              const Color(0xFF0A0D14),
-                            ]
-                          : [
-                              Color.lerp(Colors.white, accent, 0.24)!,
-                              Color.lerp(Colors.white, accent, 0.06)!,
-                            ],
+                      colors: [
+                        Color.lerp(
+                          Theme.of(context).cardTheme.color!,
+                          accent,
+                          _isDraggingHero
+                              ? 0.28
+                              : (Theme.of(context).brightness == Brightness.dark ? 0.14 : 0.16),
+                        )!,
+                        Theme.of(context).cardTheme.color!,
+                      ],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
                     borderRadius: BorderRadius.circular(26),
-                    border: Border.all(color: accent.withValues(alpha: 0.42)),
+                    border: _isDraggingHero ? Border.all(color: accent, width: 2.2) : null,
+                    boxShadow: LocoTheme.softShadow(
+                      Theme.of(context).brightness == Brightness.dark,
+                      elevated: true,
+                      accentGlow: _isDraggingHero ? accent : null,
+                    ),
                   ),
-                  child: Stack(
-                    children: [
-                      // Translucent company logo watermark
-                      Positioned(
-                        right: 170,
-                        top: -54,
-                        child: Opacity(
-                          opacity: Theme.of(context).brightness == Brightness.dark ? 0.07 : 0.06,
-                          child: const LocoLogo(size: 260),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(26),
+                    child: Stack(
+                      children: [
+                        // Translucent company logo watermark
+                        Positioned(
+                          right: 170,
+                          top: -54,
+                          child: Opacity(
+                            opacity: Theme.of(context).brightness == Brightness.dark ? 0.06 : 0.05,
+                            child: const LocoLogo(size: 260),
+                          ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(26, 18, 26, 24),
+                        if (_isDraggingHero && activeDevice != null)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: Container(
+                                color: accent.withValues(alpha: 0.12),
+                                alignment: Alignment.center,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: accent,
+                                    borderRadius: BorderRadius.circular(999),
+                                    boxShadow: LocoTheme.softShadow(
+                                      Theme.of(context).brightness == Brightness.dark,
+                                      accentGlow: accent,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.send_rounded,
+                                        size: 18,
+                                        color: ThemeData.estimateBrightnessForColor(accent) ==
+                                                Brightness.dark
+                                            ? Colors.white
+                                            : LocoColors.mainText,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Drop to send directly to ${activeDevice.name}',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: ThemeData.estimateBrightnessForColor(accent) ==
+                                                  Brightness.dark
+                                              ? Colors.white
+                                              : LocoColors.mainText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(26, 18, 26, 24),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -370,6 +460,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
+                  ),
                 ),
               ),
               const SizedBox(height: 18),
@@ -442,13 +533,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         duration: const Duration(milliseconds: 180),
                         constraints: const BoxConstraints(minHeight: 310),
                         padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: _isDraggingHome ? soft : Theme.of(context).cardTheme.color,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: _isDraggingHome ? accent : Theme.of(context).dividerColor,
-                            width: _isDraggingHome ? 2.2 : 1,
-                          ),
+                        decoration: LocoTheme.elevatedBox(
+                          color: _isDraggingHome ? soft : Theme.of(context).cardTheme.color!,
+                          isDark: Theme.of(context).brightness == Brightness.dark,
+                          radius: 20,
+                          elevated: _isDraggingHome,
+                          accentGlow: _isDraggingHome ? accent : null,
+                          border: _isDraggingHome ? Border.all(color: accent, width: 2.2) : null,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -539,25 +630,31 @@ class _HomeScreenState extends State<HomeScreen> {
                                     dense: true,
                                     onTap: () => showInAppFileViewer(
                                       context,
-                                      filePath: pending[i].path,
-                                      fileName: pending[i].name,
-                                      fileSize: pending[i].size,
+                                      items: pending
+                                          .map((f) => PreviewFileItem(
+                                                id: f.path,
+                                                fileName: f.name,
+                                                localPath: f.path,
+                                                fileSize: f.size,
+                                              ))
+                                          .toList(),
+                                      initialIndex: i,
                                     ),
-                                    leading: ['png', 'jpg', 'jpeg', 'webp', 'gif']
-                                            .contains(pending[i].extension.toLowerCase())
-                                        ? ClipRRect(
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: Image.file(
-                                              File(pending[i].path),
-                                              width: 36,
-                                              height: 36,
-                                              fit: BoxFit.cover,
-                                              cacheWidth: 96,
-                                              errorBuilder: (_, __, ___) =>
-                                                  FileCategoryBadge(fileName: pending[i].name, size: 36),
-                                            ),
-                                          )
-                                        : FileCategoryBadge(fileName: pending[i].name, size: 36),
+                                    leading: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: SizedBox(
+                                        width: 38,
+                                        height: 38,
+                                        child: NativeFileThumbnail(
+                                          filePath: pending[i].path,
+                                          fileName: pending[i].name,
+                                          width: 38,
+                                          height: 38,
+                                          badgeSize: 36,
+                                          showVideoBadge: false,
+                                        ),
+                                      ),
+                                    ),
                                     title: Text(pending[i].name, maxLines: 1, overflow: TextOverflow.ellipsis),
                                     subtitle: Text(formatBytes(pending[i].size)),
                                     trailing: IconButton(
@@ -604,10 +701,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 310),
                       padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardTheme.color,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Theme.of(context).dividerColor),
+                      decoration: LocoTheme.elevatedBox(
+                        color: Theme.of(context).cardTheme.color!,
+                        isDark: Theme.of(context).brightness == Brightness.dark,
+                        radius: 20,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -652,11 +749,31 @@ class _HomeScreenState extends State<HomeScreen> {
                                     contentPadding: EdgeInsets.zero,
                                     onTap: () => showInAppFileViewer(
                                       context,
-                                      filePath: recent[i].filePath,
-                                      fileName: recent[i].fileName,
-                                      fileSize: recent[i].fileSize,
+                                      items: recent
+                                          .map((r) => PreviewFileItem(
+                                                id: r.filePath,
+                                                fileName: r.fileName,
+                                                localPath: r.filePath,
+                                                fileSize: r.fileSize,
+                                              ))
+                                          .toList(),
+                                      initialIndex: i,
                                     ),
-                                    leading: FileCategoryBadge(fileName: recent[i].fileName, size: 38),
+                                    leading: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: SizedBox(
+                                        width: 38,
+                                        height: 38,
+                                        child: NativeFileThumbnail(
+                                          filePath: recent[i].filePath,
+                                          fileName: recent[i].fileName,
+                                          width: 38,
+                                          height: 38,
+                                          badgeSize: 36,
+                                          showVideoBadge: false,
+                                        ),
+                                      ),
+                                    ),
                                     title: Text(
                                       recent[i].fileName,
                                       maxLines: 1,
@@ -844,24 +961,19 @@ class _HomeScreenState extends State<HomeScreen> {
                               height: 88,
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
-                                  colors: isDark
-                                      ? [
-                                          Color.lerp(const Color(0xFF131720), accent, 0.16)!,
-                                          const Color(0xFF0E1117),
-                                        ]
-                                      : [
-                                          Color.lerp(Colors.white, accent, 0.18)!,
-                                          Colors.white,
-                                        ],
+                                  colors: [
+                                    Color.lerp(
+                                      Theme.of(context).cardTheme.color!,
+                                      accent,
+                                      isDark ? 0.14 : 0.15,
+                                    )!,
+                                    Theme.of(context).cardTheme.color!,
+                                  ],
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                 ),
                                 borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: d.isOnline
-                                      ? accent.withValues(alpha: 0.45)
-                                      : Theme.of(context).dividerColor,
-                                ),
+                                boxShadow: LocoTheme.softShadow(isDark),
                               ),
                               child: Stack(
                                 children: [

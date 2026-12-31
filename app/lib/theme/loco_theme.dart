@@ -62,6 +62,52 @@ class _Palette {
 }
 
 class LocoTheme {
+  static List<BoxShadow> softShadow(
+    bool isDark, {
+    bool elevated = false,
+    Color? accentGlow,
+  }) {
+    return [
+      BoxShadow(
+        color: isDark
+            ? Colors.black.withValues(alpha: elevated ? 0.58 : 0.42)
+            : Colors.black.withValues(alpha: elevated ? 0.12 : 0.065),
+        blurRadius: elevated ? 26 : 16,
+        spreadRadius: elevated ? -2 : -3,
+        offset: Offset(0, elevated ? 10 : 5),
+      ),
+      if (!isDark)
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.03),
+          blurRadius: 4,
+          offset: const Offset(0, 1),
+        ),
+      if (accentGlow != null)
+        BoxShadow(
+          color: accentGlow.withValues(alpha: isDark ? 0.24 : 0.20),
+          blurRadius: 22,
+          spreadRadius: -4,
+          offset: const Offset(0, 8),
+        ),
+    ];
+  }
+
+  static BoxDecoration elevatedBox({
+    required Color color,
+    required bool isDark,
+    double radius = 18,
+    bool elevated = false,
+    Color? accentGlow,
+    Border? border,
+  }) {
+    return BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      border: border,
+      boxShadow: softShadow(isDark, elevated: elevated, accentGlow: accentGlow),
+    );
+  }
+
   static _Palette paletteFor(LocoThemePreset preset) {
     return switch (preset) {
       LocoThemePreset.snowWhite => const _Palette(
@@ -148,10 +194,12 @@ class LocoTheme {
       ),
       cardTheme: CardThemeData(
         color: pal.card,
-        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: pal.isDark ? Colors.black : Colors.black.withValues(alpha: 0.24),
+        elevation: pal.isDark ? 10 : 3,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: pal.border, width: 1),
+          side: BorderSide.none,
         ),
         margin: EdgeInsets.zero,
       ),
@@ -177,7 +225,7 @@ class LocoTheme {
           foregroundColor: onAccent,
           elevation: 0,
           minimumSize: const Size(0, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(
             fontFamily: 'CalSans',
@@ -191,7 +239,7 @@ class LocoTheme {
           foregroundColor: pal.text,
           side: BorderSide(color: pal.border),
           minimumSize: const Size(0, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 0),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(
             fontFamily: 'CalSans',
@@ -203,7 +251,7 @@ class LocoTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           minimumSize: const Size(0, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
