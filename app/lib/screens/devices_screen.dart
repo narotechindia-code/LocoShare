@@ -4,11 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
-import 'package:uuid/uuid.dart';
 import '../models/models.dart';
+import '../services/platform_service.dart';
 import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
 import '../widgets/brand_logo.dart';
@@ -2032,21 +2030,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
               onPressed: !device.isOnline
                   ? null
                   : () async {
-                      final res = await FilePicker.platform.pickFiles(allowMultiple: true);
-                      if (res == null || res.files.isEmpty) return;
-                      final picked = <PendingTransferFile>[];
-                      for (final f in res.files) {
-                        if (f.path == null) continue;
-                        final io = File(f.path!);
-                        if (!io.existsSync()) continue;
-                        picked.add(PendingTransferFile(
-                          id: const Uuid().v4(),
-                          name: f.name,
-                          path: f.path!,
-                          size: io.lengthSync(),
-                          extension: p.extension(f.name).replaceFirst('.', ''),
-                        ));
-                      }
+                      final picked = await PlatformService.pickFilesZeroCache();
                       if (picked.isEmpty) return;
                       state.addPendingFiles(picked);
                       await state.sendPendingFilesTo([device]);

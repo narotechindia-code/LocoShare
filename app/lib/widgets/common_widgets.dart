@@ -554,7 +554,7 @@ class _NativeFileThumbnailState extends State<NativeFileThumbnail> {
 
   Future<void> _resolve() async {
     final path = widget.filePath;
-    if (path.isEmpty) return;
+    if (path.isEmpty || path.startsWith('content://')) return;
     // Fast direct Image.file for standard photos on both platforms
     if (_isPhoto && _ext != 'heic' && _ext != 'heif') {
       return;
@@ -593,7 +593,11 @@ class _NativeFileThumbnailState extends State<NativeFileThumbnail> {
   @override
   Widget build(BuildContext context) {
     Widget content;
-    if (_isPhoto && _ext != 'heic' && _ext != 'heif') {
+    if (widget.filePath.startsWith('content://')) {
+      content = Center(
+        child: FileCategoryBadge(fileName: widget.fileName, size: widget.badgeSize),
+      );
+    } else if (_isPhoto && _ext != 'heic' && _ext != 'heif') {
       content = Image.file(
         File(widget.filePath),
         width: widget.width,

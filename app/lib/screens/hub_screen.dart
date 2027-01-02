@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
+import '../services/platform_service.dart';
 import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
 import '../widgets/brand_logo.dart';
@@ -119,21 +120,12 @@ class _HubScreenState extends State<HubScreen> {
   bool _distributing = false;
 
   Future<void> _pickFiles() async {
-    final res = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (res == null) return;
+    final added = await PlatformService.pickFilesZeroCache();
+    if (added.isEmpty || !mounted) return;
     setState(() {
-      for (final f in res.files) {
-        if (f.path == null) continue;
-        final ioFile = File(f.path!);
-        if (!ioFile.existsSync()) continue;
+      for (final f in added) {
         if (!_hubFiles.any((e) => e.path == f.path)) {
-          _hubFiles.add(PendingTransferFile(
-            id: const Uuid().v4(),
-            name: f.name,
-            path: f.path!,
-            size: ioFile.lengthSync(),
-            extension: p.extension(f.name).replaceFirst('.', ''),
-          ));
+          _hubFiles.add(f);
         }
       }
     });

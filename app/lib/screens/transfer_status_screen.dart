@@ -57,6 +57,7 @@ class _TransferStatusScreenState extends State<TransferStatusScreen> {
   }
 
   Future<void> _loadSnippet(String filePath) async {
+    if (filePath.startsWith('content://')) return;
     try {
       final f = File(filePath);
       if (!f.existsSync()) return;
@@ -112,7 +113,9 @@ class _TransferStatusScreenState extends State<TransferStatusScreen> {
     final ext = p.extension(record.fileName).replaceFirst('.', '').toLowerCase();
     final isDirectPhoto = _photoExts.contains(ext);
     final kind = classifyFileKind(record.fileName);
-    final fileExists = record.filePath.isNotEmpty && File(record.filePath).existsSync();
+    final fileExists = record.filePath.isNotEmpty &&
+        !record.filePath.startsWith('content://') &&
+        File(record.filePath).existsSync();
     final canOpen = isDone && fileExists;
 
     Widget content;
@@ -340,8 +343,12 @@ class _TransferStatusScreenState extends State<TransferStatusScreen> {
         : (isFailed
             ? Icons.error_rounded
             : (isSending ? Icons.north_east_rounded : Icons.south_west_rounded));
-    final folderPath = record.filePath.isNotEmpty ? p.dirname(record.filePath) : '';
-    final fileExists = record.filePath.isNotEmpty && File(record.filePath).existsSync();
+    final folderPath = record.filePath.isNotEmpty && !record.filePath.startsWith('content://')
+        ? p.dirname(record.filePath)
+        : '';
+    final fileExists = record.filePath.isNotEmpty &&
+        !record.filePath.startsWith('content://') &&
+        File(record.filePath).existsSync();
 
     return Container(
       padding: const EdgeInsets.all(22),

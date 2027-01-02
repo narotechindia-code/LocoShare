@@ -5,14 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.widget.Toast
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileOutputStream
 
 class ShareProxyActivity : Activity() {
     private val channelName = "com.narotech.locoshare/share_intent"
@@ -103,15 +101,20 @@ class ShareProxyActivity : Activity() {
         }
         if (uris.isEmpty()) return emptyList()
 
-        var cacheDirUsed: File? = null
         val resolved = mutableListOf<String>()
         for (uri in uris) {
             val direct = resolveRealPathFromUri(uri)
             if (direct != null && File(direct).let { it.exists() && it.canRead() }) {
                 resolved.add(direct)
             } else {
-                val outDir = cacheDirUsed ?: File(cacheDir, "shared_incoming").apply { mkdirs() }.also { cacheDirUsed = it }
-                copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+                // Zero-cache: stream content:// directly from ContentResolver instead of copying to cacheDir!
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                resolved.add(uri.toString())
             }
         }
         return resolved
@@ -167,28 +170,6 @@ class ShareProxyActivity : Activity() {
                 val idx = c.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
                 if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
             }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun copyUriToCache(uri: Uri, outDir: File): String? {
-        return try {
-            var fileName = "shared_${System.currentTimeMillis()}"
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0 && cursor.moveToFirst()) {
-                    cursor.getString(nameIndex)?.let { fileName = it }
-                }
-            }
-            val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            val dest = File(outDir, safeName)
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            dest.absolutePath
         } catch (_: Exception) {
             null
         }

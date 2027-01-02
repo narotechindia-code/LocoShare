@@ -1903,6 +1903,8 @@ class AppState extends ChangeNotifier {
           _history.insert(0, liveRecord);
           notifyListeners();
 
+          final progressWatch = Stopwatch()..start();
+          int lastNotifyMs = 0;
           try {
             final record = await network.sendFile(
               target: target,
@@ -1918,7 +1920,11 @@ class AppState extends ChangeNotifier {
                 if (idx >= 0) {
                   _history[idx] = _history[idx].copyWith(bytesTransferred: sent);
                 }
-                notifyListeners();
+                final nowMs = progressWatch.elapsedMilliseconds;
+                if (nowMs - lastNotifyMs >= 300 || (file.size > 0 && sent >= file.size)) {
+                  lastNotifyMs = nowMs;
+                  notifyListeners();
+                }
               },
             );
             final finalRecord = TransferRecord(
@@ -1996,8 +2002,13 @@ class AppState extends ChangeNotifier {
     } finally {
       isSending = false;
       if (Platform.isAndroid && files.isNotEmpty) {
-        final paths = files.map((f) => f.path).toList();
-        unawaited(_liveMediaChannel.invokeMethod('clearTempShareCache', paths).catchError((_) {}));
+        final paths = files
+            .map((f) => f.path)
+            .where((path) => !path.startsWith('content://'))
+            .toList();
+        if (paths.isNotEmpty) {
+          unawaited(_liveMediaChannel.invokeMethod('clearTempShareCache', paths).catchError((_) {}));
+        }
       }
       notifyListeners();
       if (_pendingCloseShutdown && !backgroundWorkEnabled && !hasOngoingTransfer) {
@@ -2037,6 +2048,8 @@ class AppState extends ChangeNotifier {
 
     await Future.wait(recipients.map((target) async {
       int doneBytes = 0;
+      final hubWatch = Stopwatch()..start();
+      int lastHubNotifyMs = 0;
       try {
         for (final file in files) {
           final record = await network.sendFile(
@@ -2050,7 +2063,11 @@ class AppState extends ChangeNotifier {
                 progress: prog,
                 speedBps: speed,
               );
-              notifyListeners();
+              final nowMs = hubWatch.elapsedMilliseconds;
+              if (nowMs - lastHubNotifyMs >= 300 || (file.size > 0 && sent >= file.size)) {
+                lastHubNotifyMs = nowMs;
+                notifyListeners();
+              }
             },
           );
           _history.insert(0, record);

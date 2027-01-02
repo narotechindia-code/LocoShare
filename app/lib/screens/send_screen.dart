@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
+import '../services/platform_service.dart';
 import '../state/app_state.dart';
 import '../theme/loco_theme.dart';
 import '../widgets/brand_logo.dart';
@@ -105,25 +106,10 @@ class _SendScreenState extends State<SendScreen> {
   Future<void> _pickFiles(AppState state) async {
     setState(() => _isPickingFiles = true);
     try {
-      final result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        withReadStream: false,
-      );
-      if (result == null) return;
-      final added = <PendingTransferFile>[];
-      for (final f in result.files) {
-        if (f.path == null) continue;
-        final ioFile = File(f.path!);
-        if (!ioFile.existsSync()) continue;
-        added.add(PendingTransferFile(
-          id: const Uuid().v4(),
-          name: f.name,
-          path: f.path!,
-          size: ioFile.lengthSync(),
-          extension: p.extension(f.name).replaceFirst('.', ''),
-        ));
+      final added = await PlatformService.pickFilesZeroCache();
+      if (added.isNotEmpty) {
+        state.addPendingFiles(added);
       }
-      state.addPendingFiles(added);
     } finally {
       if (mounted) setState(() => _isPickingFiles = false);
     }

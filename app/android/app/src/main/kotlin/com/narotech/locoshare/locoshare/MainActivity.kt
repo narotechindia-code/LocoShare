@@ -80,8 +80,12 @@ class MainActivity : FlutterActivity() {
     // Screen Mirror (MediaProjection)
     private val reqScreenCapture = 9101
     private val reqRuntimePerms = 9102
+    private val reqPickZeroCache = 9103
     private var pendingScreenResult: MethodChannel.Result? = null
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingPickResult: MethodChannel.Result? = null
+    private val uriStreamMap = java.util.concurrent.ConcurrentHashMap<Int, java.io.InputStream>()
+    private val uriStreamSeq = java.util.concurrent.atomic.AtomicInteger(1)
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -299,6 +303,80 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                         } catch (_: Exception) {}
+                        mainHandler.post { result.success(true) }
+                    }
+                }
+                "pickFilesZeroCache" -> {
+                    if (pendingPickResult != null) {
+                        result.error("BUSY", "File picker already open", null)
+                    } else {
+                        pendingPickResult = result
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                            }
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPickZeroCache)
+                        } catch (e: Exception) {
+                            pendingPickResult = null
+                            result.error("PICK_FAILED", e.message, null)
+                        }
+                    }
+                }
+                "openContentUriStream" -> {
+                    val uriStr = call.arguments as? String ?: ""
+                    thread(isDaemon = true) {
+                        val handle = try {
+                            val uri = Uri.parse(uriStr)
+                            val stream = contentResolver.openInputStream(uri)
+                            if (stream == null) {
+                                -1
+                            } else {
+                                val id = uriStreamSeq.getAndIncrement()
+                                uriStreamMap[id] = java.io.BufferedInputStream(stream, 2 * 1024 * 1024)
+                                id
+                            }
+                        } catch (_: Exception) {
+                            -1
+                        }
+                        mainHandler.post { result.success(handle) }
+                    }
+                }
+                "readContentUriChunk" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val handle = (args?.get("handle") as? Number)?.toInt() ?: -1
+                    val maxBytes = ((args?.get("maxBytes") as? Number)?.toInt() ?: (2 * 1024 * 1024)).coerceIn(65536, 4 * 1024 * 1024)
+                    thread(isDaemon = true) {
+                        val stream = uriStreamMap[handle]
+                        val bytes: ByteArray? = if (stream == null) {
+                            null
+                        } else {
+                            try {
+                                val buf = ByteArray(maxBytes)
+                                var offset = 0
+                                while (offset < maxBytes) {
+                                    val n = stream.read(buf, offset, maxBytes - offset)
+                                    if (n < 0) break
+                                    offset += n
+                                }
+                                if (offset == 0) ByteArray(0)
+                                else if (offset == buf.size) buf
+                                else buf.copyOf(offset)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                        mainHandler.post { result.success(bytes) }
+                    }
+                }
+                "closeContentUriStream" -> {
+                    val handle = (call.arguments as? Number)?.toInt() ?: -1
+                    thread(isDaemon = true) {
+                        val stream = uriStreamMap.remove(handle)
+                        try { stream?.close() } catch (_: Exception) {}
                         mainHandler.post { result.success(true) }
                     }
                 }
@@ -801,6 +879,70 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqPickZeroCache) {
+            val res = pendingPickResult
+            pendingPickResult = null
+            if (res == null) return
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                res.success(emptyList<Map<String, Any>>())
+                return
+            }
+            thread(isDaemon = true) {
+                val uris = mutableListOf<Uri>()
+                val clip = data.clipData
+                if (clip != null) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                } else {
+                    data.data?.let { uris.add(it) }
+                }
+                val out = mutableListOf<Map<String, Any>>()
+                for (uri in uris) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Exception) {}
+                    var name = "file_${System.currentTimeMillis()}"
+                    var size = 0L
+                    try {
+                        contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) {
+                                val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                val si = c.getColumnIndex(OpenableColumns.SIZE)
+                                if (ni >= 0) c.getString(ni)?.let { name = it }
+                                if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+                            }
+                        }
+                    } catch (_: Exception) {}
+                    val directPath = resolveRealPathFromUri(uri)
+                    val usablePath = if (directPath != null && File(directPath).let { it.exists() && it.canRead() }) {
+                        if (size <= 0L) size = File(directPath).length()
+                        directPath
+                    } else {
+                        // Stream directly from content:// URI — ZERO bytes written to cacheDir!
+                        uri.toString()
+                    }
+                    out.add(
+                        mapOf<String, Any>(
+                            "name" to name,
+                            "size" to size,
+                            "path" to usablePath
+                        )
+                    )
+                }
+                Handler(Looper.getMainLooper()).post { res.success(out) }
+            }
+            return
+        }
         if (requestCode == reqScreenCapture) {
             val res = pendingScreenResult
             pendingScreenResult = null
@@ -1760,14 +1902,19 @@ class MainActivity : FlutterActivity() {
         if (uris.isEmpty()) return
 
         val resolved = mutableListOf<String>()
-        var cacheDirUsed: File? = null
         for (uri in uris) {
             val directPath = resolveRealPathFromUri(uri)
             if (directPath != null && File(directPath).let { it.exists() && it.canRead() }) {
                 resolved.add(directPath)
             } else {
-                val outDir = cacheDirUsed ?: File(cacheDir, "shared_incoming").apply { mkdirs() }.also { cacheDirUsed = it }
-                copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+                // Zero-cache: pass content:// URI straight to Dart so sendFile() streams directly!
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                resolved.add(uri.toString())
             }
         }
         if (resolved.isEmpty()) return
@@ -1833,28 +1980,6 @@ class MainActivity : FlutterActivity() {
                 val idx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
                 if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
             }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun copyUriToCache(uri: Uri, outDir: File): String? {
-        return try {
-            var fileName = "shared_${System.currentTimeMillis()}"
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex >= 0 && cursor.moveToFirst()) {
-                    cursor.getString(nameIndex)?.let { fileName = it }
-                }
-            }
-            val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            val dest = File(outDir, safeName)
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            dest.absolutePath
         } catch (_: Exception) {
             null
         }

@@ -2,6 +2,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:ffi/ffi.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:network_info_plus/network_info_plus.dart';
@@ -9,12 +11,68 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:tray_manager/tray_manager.dart';
+import 'package:uuid/uuid.dart';
 import 'package:win32/win32.dart';
 import 'package:window_manager/window_manager.dart';
 import '../models/models.dart';
 import 'win32_native_service.dart';
 
 class PlatformService {
+  static const MethodChannel _liveMediaChannel =
+      MethodChannel('com.narotech.locoshare/live_media');
+
+  /// Picks one or more files without ever copying them into Android cacheDir.
+  /// On Android this opens `ACTION_OPEN_DOCUMENT` directly and returns either
+  /// a readable filesystem path or a raw `content://` URI to stream directly
+  /// during send (0 bytes cached even for 100–200 GB+ files).
+  static Future<List<PendingTransferFile>> pickFilesZeroCache() async {
+    if (Platform.isAndroid) {
+      final raw = await _liveMediaChannel
+          .invokeMethod<List<dynamic>>('pickFilesZeroCache');
+      if (raw == null || raw.isEmpty) return [];
+      final out = <PendingTransferFile>[];
+      const uuid = Uuid();
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final path = (item['path'] as String?) ?? '';
+        if (path.isEmpty) continue;
+        final name = (item['name'] as String?)?.trim().isNotEmpty == true
+            ? (item['name'] as String).trim()
+            : p.basename(path);
+        final size = (item['size'] as num?)?.toInt() ?? 0;
+        out.add(PendingTransferFile(
+          id: uuid.v4(),
+          name: name,
+          path: path,
+          size: size,
+          extension: p.extension(name).replaceFirst('.', ''),
+        ));
+      }
+      return out;
+    }
+
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: true,
+      withReadStream: false,
+    );
+    if (result == null) return [];
+    final added = <PendingTransferFile>[];
+    const uuid = Uuid();
+    for (final f in result.files) {
+      if (f.path == null) continue;
+      final ioFile = File(f.path!);
+      if (!ioFile.existsSync()) continue;
+      added.add(PendingTransferFile(
+        id: uuid.v4(),
+        name: f.name,
+        path: f.path!,
+        size: ioFile.lengthSync(),
+        extension: p.extension(f.name).replaceFirst('.', ''),
+      ));
+    }
+    return added;
+  }
+
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
   bool _notificationsReady = false;
