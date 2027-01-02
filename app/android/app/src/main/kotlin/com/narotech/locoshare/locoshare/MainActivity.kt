@@ -275,6 +275,33 @@ class MainActivity : FlutterActivity() {
                     val panel = call.arguments as? String ?: "internet"
                     result.success(openSystemSettingsPanel(panel))
                 }
+                "clearTempShareCache" -> {
+                    val paths = (call.arguments as? List<*>)?.mapNotNull { it as? String }
+                    thread(isDaemon = true) {
+                        try {
+                            val roots = listOf(File(cacheDir, "shared_incoming"), File(cacheDir, "file_picker"))
+                            if (paths != null && paths.isNotEmpty()) {
+                                for (pStr in paths) {
+                                    val f = File(pStr)
+                                    val canon = try { f.canonicalPath } catch (_: Exception) { f.absolutePath }
+                                    if (roots.any { r ->
+                                            val rCanon = try { r.canonicalPath } catch (_: Exception) { r.absolutePath }
+                                            canon.startsWith(rCanon)
+                                        }) {
+                                        try { f.delete() } catch (_: Exception) {}
+                                    }
+                                }
+                            } else {
+                                for (dir in roots) {
+                                    if (dir.exists()) {
+                                        try { dir.deleteRecursively() } catch (_: Exception) {}
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        mainHandler.post { result.success(true) }
+                    }
+                }
                 "openFolder" -> {
                     val path = call.arguments as? String ?: ""
                     result.success(openFolderSafely(path))
@@ -1733,9 +1760,15 @@ class MainActivity : FlutterActivity() {
         if (uris.isEmpty()) return
 
         val resolved = mutableListOf<String>()
-        val outDir = File(cacheDir, "shared_incoming").apply { mkdirs() }
+        var cacheDirUsed: File? = null
         for (uri in uris) {
-            copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+            val directPath = resolveRealPathFromUri(uri)
+            if (directPath != null && File(directPath).let { it.exists() && it.canRead() }) {
+                resolved.add(directPath)
+            } else {
+                val outDir = cacheDirUsed ?: File(cacheDir, "shared_incoming").apply { mkdirs() }.also { cacheDirUsed = it }
+                copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+            }
         }
         if (resolved.isEmpty()) return
 
@@ -1743,6 +1776,65 @@ class MainActivity : FlutterActivity() {
             methodChannel?.invokeMethod("onSharedFiles", resolved)
         } else {
             pendingSharedPaths = resolved
+        }
+    }
+
+    private fun resolveRealPathFromUri(uri: Uri): String? {
+        return try {
+            if ("file".equals(uri.scheme, ignoreCase = true)) {
+                return uri.path
+            }
+            if (!"content".equals(uri.scheme, ignoreCase = true)) return null
+            // 1. DocumentsContract primary/external storage URIs
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                val docId = DocumentsContract.getDocumentId(uri)
+                when (uri.authority) {
+                    "com.android.externalstorage.documents" -> {
+                        val parts = docId.split(":")
+                        if (parts.size >= 2 && "primary".equals(parts[0], ignoreCase = true)) {
+                            return "${Environment.getExternalStorageDirectory().absolutePath}/${parts[1]}"
+                        }
+                    }
+                    "com.android.providers.downloads.documents" -> {
+                        if (docId.startsWith("raw:")) return docId.removePrefix("raw:")
+                        val numericId = docId.toLongOrNull()
+                        if (numericId != null) {
+                            val dlUri = android.content.ContentUris.withAppendedId(
+                                Uri.parse("content://downloads/public_downloads"), numericId
+                            )
+                            queryDataColumn(dlUri)?.let { return it }
+                        }
+                    }
+                    "com.android.providers.media.documents" -> {
+                        val parts = docId.split(":")
+                        if (parts.size >= 2) {
+                            val base = when (parts[0]) {
+                                "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                                "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                                else -> MediaStore.Files.getContentUri("external")
+                            }
+                            queryDataColumn(base, "_id=?", arrayOf(parts[1]))?.let { return it }
+                        }
+                    }
+                }
+            }
+            // 2. Direct MediaStore / _data column fallback
+            queryDataColumn(uri)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryDataColumn(uri: Uri, selection: String? = null, selectionArgs: Array<String>? = null): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), selection, selectionArgs, null)?.use { c ->
+                val idx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

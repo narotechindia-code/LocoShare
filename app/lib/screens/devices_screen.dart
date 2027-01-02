@@ -917,7 +917,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                               setState(() => _shadeOpen = next);
                               if (next && device.isOnline) {
                                 state.syncActiveNotificationsFromConnectedDevices();
-                                state.refreshRemoteDeviceStatus(device);
+                                state.refreshRemoteDeviceStatus(device, showErrors: true);
                               }
                             },
                             onVerticalDragEnd: (d) {
@@ -1176,7 +1176,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                                           visualDensity: VisualDensity.compact,
                                           onPressed: () {
                                             state.syncActiveNotificationsFromConnectedDevices();
-                                            state.refreshRemoteDeviceStatus(device);
+                                            state.refreshRemoteDeviceStatus(device, showErrors: true);
                                             state.showResultToast('Syncing live status from ${device.name}...');
                                           },
                                           icon: const Icon(Icons.sync_rounded, size: 19),

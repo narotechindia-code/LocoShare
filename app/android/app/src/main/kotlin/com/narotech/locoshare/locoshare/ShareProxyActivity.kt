@@ -103,12 +103,73 @@ class ShareProxyActivity : Activity() {
         }
         if (uris.isEmpty()) return emptyList()
 
-        val outDir = File(cacheDir, "shared_incoming").apply { mkdirs() }
+        var cacheDirUsed: File? = null
         val resolved = mutableListOf<String>()
         for (uri in uris) {
-            copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+            val direct = resolveRealPathFromUri(uri)
+            if (direct != null && File(direct).let { it.exists() && it.canRead() }) {
+                resolved.add(direct)
+            } else {
+                val outDir = cacheDirUsed ?: File(cacheDir, "shared_incoming").apply { mkdirs() }.also { cacheDirUsed = it }
+                copyUriToCache(uri, outDir)?.let { resolved.add(it) }
+            }
         }
         return resolved
+    }
+
+    private fun resolveRealPathFromUri(uri: Uri): String? {
+        return try {
+            if ("file".equals(uri.scheme, ignoreCase = true)) return uri.path
+            if (!"content".equals(uri.scheme, ignoreCase = true)) return null
+            if (android.provider.DocumentsContract.isDocumentUri(this, uri)) {
+                val docId = android.provider.DocumentsContract.getDocumentId(uri)
+                when (uri.authority) {
+                    "com.android.externalstorage.documents" -> {
+                        val parts = docId.split(":")
+                        if (parts.size >= 2 && "primary".equals(parts[0], ignoreCase = true)) {
+                            return "${android.os.Environment.getExternalStorageDirectory().absolutePath}/${parts[1]}"
+                        }
+                    }
+                    "com.android.providers.downloads.documents" -> {
+                        if (docId.startsWith("raw:")) return docId.removePrefix("raw:")
+                        val numericId = docId.toLongOrNull()
+                        if (numericId != null) {
+                            val dlUri = android.content.ContentUris.withAppendedId(
+                                Uri.parse("content://downloads/public_downloads"), numericId
+                            )
+                            queryDataColumn(dlUri)?.let { return it }
+                        }
+                    }
+                    "com.android.providers.media.documents" -> {
+                        val parts = docId.split(":")
+                        if (parts.size >= 2) {
+                            val base = when (parts[0]) {
+                                "image" -> android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                                "video" -> android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                "audio" -> android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                                else -> android.provider.MediaStore.Files.getContentUri("external")
+                            }
+                            queryDataColumn(base, "_id=?", arrayOf(parts[1]))?.let { return it }
+                        }
+                    }
+                }
+            }
+            queryDataColumn(uri)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryDataColumn(uri: Uri, selection: String? = null, selectionArgs: Array<String>? = null): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DATA), selection, selectionArgs, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun copyUriToCache(uri: Uri, outDir: File): String? {

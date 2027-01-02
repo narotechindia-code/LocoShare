@@ -386,6 +386,10 @@ class AppState extends ChangeNotifier {
       }
     };
     await platform.requestStartupMobilePermissions();
+    if (Platform.isAndroid) {
+      // Clean any orphaned temp cache copies from previous share/picker sessions
+      unawaited(_liveMediaChannel.invokeMethod('clearTempShareCache').catchError((_) {}));
+    }
 
     loadingStatus = 'Starting discovery & encrypted transfer engine...';
     notifyListeners();
@@ -1402,15 +1406,24 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshRemoteDeviceStatus(DeviceInfoModel peer) async {
+  Future<void> refreshRemoteDeviceStatus(DeviceInfoModel peer, {bool showErrors = false}) async {
     if (!peer.isOnline || peer.platform.toLowerCase() != 'android') return;
     try {
       final st = await network.fetchRemoteDeviceStatus(peer);
       if (st.isNotEmpty) {
         remoteDeviceStatuses[peer.id] = st;
         notifyListeners();
+      } else if (showErrors) {
+        showResultToast(
+          'Update LocoShare on ${peer.name} to enable live status & controls.',
+          isError: true,
+        );
       }
-    } catch (_) {}
+    } catch (e) {
+      if (showErrors) {
+        showResultToast('Could not read status from ${peer.name}: $e', isError: true);
+      }
+    }
   }
 
   Future<bool> dismissRemoteNotification(DeviceInfoModel peer, String notifKey) async {
@@ -1434,11 +1447,17 @@ class AppState extends ChangeNotifier {
       final res = await network.setRemoteRingerMode(peer, mode);
       if (res.ok) {
         await refreshRemoteDeviceStatus(peer);
-      } else if (res.error.isNotEmpty) {
-        showResultToast(res.error, isError: true);
+        showResultToast('Updated sound mode on ${peer.name}', isSuccess: true);
+      } else {
+        showResultToast(
+          res.error.isNotEmpty
+              ? res.error
+              : 'Update LocoShare on ${peer.name} to control sound mode.',
+          isError: true,
+        );
       }
     } catch (e) {
-      showResultToast('Could not update sound mode: $e', isError: true);
+      showResultToast('Sound mode control failed: $e', isError: true);
     }
   }
 
@@ -1452,19 +1471,30 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         showResultToast(on ? 'Phone audio routed to Speaker' : 'Phone audio routed to Earpiece',
             isSuccess: true);
+      } else {
+        showResultToast(
+          'Update LocoShare on ${peer.name} to toggle Speaker/Earpiece.',
+          isError: true,
+        );
       }
-    } catch (_) {}
+    } catch (e) {
+      showResultToast('Could not switch audio output: $e', isError: true);
+    }
   }
 
   Future<void> openRemoteSystemPanel(DeviceInfoModel peer, String panel) async {
     try {
       final ok = await network.openRemoteSystemPanel(peer, panel);
       showResultToast(
-        ok ? 'Opened ${panel.toUpperCase()} panel on ${peer.name}' : 'Could not open settings on ${peer.name}',
+        ok
+            ? 'Opened ${panel.toUpperCase()} panel on ${peer.name}'
+            : 'Update LocoShare on ${peer.name} to open system panels remotely.',
         isSuccess: ok,
         isError: !ok,
       );
-    } catch (_) {}
+    } catch (e) {
+      showResultToast('Failed to open panel on ${peer.name}: $e', isError: true);
+    }
   }
 
   Future<void> syncActiveNotificationsFromConnectedDevices() async {
@@ -1965,6 +1995,10 @@ class AppState extends ChangeNotifier {
       return results;
     } finally {
       isSending = false;
+      if (Platform.isAndroid && files.isNotEmpty) {
+        final paths = files.map((f) => f.path).toList();
+        unawaited(_liveMediaChannel.invokeMethod('clearTempShareCache', paths).catchError((_) {}));
+      }
       notifyListeners();
       if (_pendingCloseShutdown && !backgroundWorkEnabled && !hasOngoingTransfer) {
         unawaited(_performBackgroundShutdownNow());

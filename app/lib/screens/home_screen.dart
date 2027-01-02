@@ -30,6 +30,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _isDraggingHome = false;
   bool _isDraggingHero = false;
+  String? _selectedHeroDeviceId;
 
   Future<List<PendingTransferFile>> _collectDroppedFiles(DropDoneDetails details) async {
     final dropped = <PendingTransferFile>[];
@@ -144,7 +145,10 @@ class _HomeScreenState extends State<HomeScreen> {
       return _buildMobileHome(context, state, connected, recent, accent, soft);
     }
 
-    final activeDevice = connected.firstOrNull;
+    final activeDevice = connected
+        .where((d) => d.id == _selectedHeroDeviceId)
+        .firstOrNull ??
+        connected.firstOrNull;
 
     return Align(
       alignment: Alignment.topCenter,
@@ -255,42 +259,94 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Device switcher pills + Quick links
+                            // Smooth Sliding Device Tabs (Name ●   Name2  |  + Connect to other devices)
                             Row(
                               children: [
-                                for (final dev in connected.take(3))
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 10),
-                                    child: InkWell(
-                                      onTap: () => state.openDeviceDetails(dev.id),
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: (Theme.of(context).brightness == Brightness.dark
-                                                  ? Colors.black
-                                                  : Colors.white)
-                                              .withValues(alpha: 0.42),
-                                          borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: accent.withValues(alpha: 0.32)),
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        for (final dev in connected) ...[
+                                          Builder(
+                                            builder: (_) {
+                                              final isSel = activeDevice?.id == dev.id;
+                                              final onSurf = Theme.of(context).colorScheme.onSurface;
+                                              return InkWell(
+                                                onTap: () => setState(() => _selectedHeroDeviceId = dev.id),
+                                                borderRadius: BorderRadius.circular(8),
+                                                splashColor: Colors.transparent,
+                                                highlightColor: Colors.transparent,
+                                                child: Padding(
+                                                  padding: const EdgeInsets.only(right: 22, top: 4),
+                                                  child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: [
+                                                          Text(
+                                                            dev.name,
+                                                            style: TextStyle(
+                                                              fontSize: 14.5,
+                                                              color: isSel
+                                                                  ? onSurf
+                                                                  : onSurf.withValues(alpha: 0.62),
+                                                            ),
+                                                          ),
+                                                          if (dev.isOnline) ...[
+                                                            const SizedBox(width: 7),
+                                                            const CircleAvatar(
+                                                              radius: 4,
+                                                              backgroundColor: LocoColors.success,
+                                                            ),
+                                                          ],
+                                                        ],
+                                                      ),
+                                                      const SizedBox(height: 6),
+                                                      AnimatedContainer(
+                                                        duration: const Duration(milliseconds: 220),
+                                                        curve: Curves.easeOutCubic,
+                                                        width: isSel ? 28 : 0,
+                                                        height: 3.2,
+                                                        decoration: BoxDecoration(
+                                                          color: accent,
+                                                          borderRadius: BorderRadius.circular(999),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ],
+                                        if (connected.isNotEmpty)
+                                          Container(
+                                            width: 1,
+                                            height: 18,
+                                            margin: const EdgeInsets.only(right: 12, bottom: 8),
+                                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.22),
+                                          ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(bottom: 4),
+                                          child: TextButton.icon(
+                                            style: TextButton.styleFrom(
+                                              minimumSize: const Size(0, 34),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                                              foregroundColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.80),
+                                            ),
+                                            onPressed: widget.onAddDevice,
+                                            icon: const Icon(Icons.add_rounded, size: 17),
+                                            label: const Text('Connect to other devices', style: TextStyle(fontSize: 13.5)),
+                                          ),
                                         ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const CircleAvatar(radius: 3.5, backgroundColor: LocoColors.success),
-                                            const SizedBox(width: 7),
-                                            Text(dev.name, style: const TextStyle(fontSize: 12.5)),
-                                          ],
-                                        ),
-                                      ),
+                                      ],
                                     ),
                                   ),
-                                TextButton.icon(
-                                  onPressed: widget.onAddDevice,
-                                  icon: const Icon(Icons.add_rounded, size: 17),
-                                  label: const Text('Connect Device'),
                                 ),
-                                const Spacer(),
+                                const SizedBox(width: 12),
                                 TextButton.icon(
                                   onPressed: () => state.navigateToTab(1),
                                   icon: const Icon(Icons.history_rounded, size: 17),

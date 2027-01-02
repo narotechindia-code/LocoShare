@@ -1373,7 +1373,7 @@ class _AppShellState extends State<AppShell>
               SizedBox(height: 8),
               Text('• Clipboard Sync: Enable Clipboard Sync to copy on PC and auto-sync to authorized devices.'),
               SizedBox(height: 12),
-              Text('LocoShare by Narotech India • v27.01.03'),
+              Text('LocoShare by Narotech India • v27.01.04'),
             ],
           ),
         ),
@@ -1472,7 +1472,7 @@ class _AppShellState extends State<AppShell>
     final bodyWithHeader = Column(
       children: [
         _buildUnifiedHeader(context, state, isDesktop),
-        if (activeCall != null)
+        if (activeCall != null && (!Platform.isWindows || activeCall.status != 'Ringing'))
           Container(
             margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
