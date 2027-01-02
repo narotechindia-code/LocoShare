@@ -137,8 +137,19 @@ class _AppShellState extends State<AppShell>
   @override
   void onWindowClose() async {
     final state = context.read<AppState>();
-    if (state.settings.minimizeToTray) {
+    // BUG-003: Never kill the process while a remote control, mirror, call,
+    // or file transfer session is active — keep it alive in the system tray!
+    if (state.settings.minimizeToTray || state.hasOngoingSession) {
       await windowManager.hide();
+      if (state.hasOngoingSession) {
+        unawaited(
+          state.platform.showNotification(
+            title: 'LocoShare Running in Background',
+            body: 'Active session kept alive in the system tray.',
+            enabled: true,
+          ),
+        );
+      }
     } else {
       await _performGracefulExit();
     }
@@ -1362,7 +1373,7 @@ class _AppShellState extends State<AppShell>
               SizedBox(height: 8),
               Text('• Clipboard Sync: Enable Clipboard Sync to copy on PC and auto-sync to authorized devices.'),
               SizedBox(height: 12),
-              Text('LocoShare by Narotech India • v26.12.35'),
+              Text('LocoShare by Narotech India • v27.01.02'),
             ],
           ),
         ),

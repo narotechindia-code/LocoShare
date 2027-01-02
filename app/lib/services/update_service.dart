@@ -24,7 +24,7 @@ class ReleaseUpdateInfo {
 }
 
 class UpdateService {
-  static const String currentVersion = '26.12.35';
+  static const String currentVersion = '27.01.02';
   static const String _latestApiUrl =
       'https://api.github.com/repos/narotechindia-code/LocoShare/releases/latest';
 

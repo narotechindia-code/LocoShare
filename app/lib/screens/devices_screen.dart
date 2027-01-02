@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -911,10 +912,21 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                           // Interactive pull-down Status Bar (tap or drag down to open Notification Shade!)
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _shadeOpen = !_shadeOpen),
+                            onTap: () {
+                              final next = !_shadeOpen;
+                              setState(() => _shadeOpen = next);
+                              if (next && device.isOnline) {
+                                state.syncActiveNotificationsFromConnectedDevices();
+                                state.refreshRemoteDeviceStatus(device);
+                              }
+                            },
                             onVerticalDragEnd: (d) {
                               if ((d.primaryVelocity ?? 0) > 120) {
                                 setState(() => _shadeOpen = true);
+                                if (device.isOnline) {
+                                  state.syncActiveNotificationsFromConnectedDevices();
+                                  state.refreshRemoteDeviceStatus(device);
+                                }
                               } else if ((d.primaryVelocity ?? 0) < -120) {
                                 setState(() => _shadeOpen = false);
                               }
@@ -1023,7 +1035,7 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                           ),
                         ],
                       ),
-                      // Pull-Down Android Notification Shade Overlay
+                      // Enhanced Pull-Down Android Notification Shade & Control Center Overlay
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 260),
                         curve: Curves.easeOutCubic,
@@ -1037,181 +1049,413 @@ class _DeviceDetailsScreenState extends State<DeviceDetailsScreen> {
                               setState(() => _shadeOpen = false);
                             }
                           },
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(18, 22, 18, 16),
-                            decoration: BoxDecoration(
-                              color: (isDark ? const Color(0xFF0E1118) : const Color(0xFFF6F7FB))
-                                  .withValues(alpha: 0.96),
-                              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(34)),
-                              border: Border(
-                                bottom: BorderSide(color: accent.withValues(alpha: 0.35)),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Text(
-                                      _clockText.isNotEmpty ? _clockText : _clockNow(),
-                                      style: Theme.of(context).textTheme.headlineMedium,
-                                    ),
-                                    const Spacer(),
-                                    IconButton(
-                                      tooltip: 'Sync Active Notifications',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () {
-                                        state.syncActiveNotificationsFromConnectedDevices();
-                                        state.showResultToast('Syncing alerts from ${device.name}...');
-                                      },
-                                      icon: const Icon(Icons.sync_rounded, size: 19),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Close Shade',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => setState(() => _shadeOpen = false),
-                                      icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 22),
-                                    ),
-                                  ],
+                          child: Builder(
+                            builder: (ctx) {
+                              final st = state.remoteDeviceStatuses[device.id] ?? const <String, dynamic>{};
+                              final battPct = (st['batteryPct'] as num?)?.toInt() ?? -1;
+                              final charging = st['charging'] == true;
+                              final battHealth = (st['batteryHealth'] as String?) ?? '';
+                              final simReady = st['simReady'] == true;
+                              final carrier = (st['carrierName'] as String?) ?? (simReady ? 'SIM Ready' : 'No SIM');
+                              final dataOn = st['mobileDataEnabled'] == true;
+                              final wifiOn = st['wifiConnected'] == true;
+                              final ringer = (st['ringerMode'] as String?) ?? 'normal';
+                              final dndOn = st['dndEnabled'] == true;
+                              final speakerOn = st['speakerphoneOn'] == true;
+                              final shadeBg = Color.lerp(
+                                Theme.of(context).cardTheme.color ?? const Color(0xFF0E1118),
+                                Theme.of(context).scaffoldBackgroundColor,
+                                0.35,
+                              )!;
+                              final onSurf = Theme.of(context).colorScheme.onSurface;
+                              final ringerLabel = ringer == 'silent'
+                                  ? 'Silent'
+                                  : (ringer == 'vibrate' ? 'Vibrate' : 'Ring');
+                              final ringerIcon = ringer == 'silent'
+                                  ? Icons.notifications_off_rounded
+                                  : (ringer == 'vibrate'
+                                      ? Icons.vibration_rounded
+                                      : Icons.notifications_active_rounded);
+                              final nextRinger = ringer == 'normal'
+                                  ? 'vibrate'
+                                  : (ringer == 'vibrate' ? 'silent' : 'normal');
+
+                              return Container(
+                                padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+                                decoration: BoxDecoration(
+                                  color: shadeBg.withValues(alpha: 0.97),
+                                  borderRadius: const BorderRadius.vertical(bottom: Radius.circular(34)),
+                                  boxShadow: LocoTheme.softShadow(isDark, elevated: true),
                                 ),
-                                const SizedBox(height: 10),
-                                // Quick settings tiles inside shade
-                                Row(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(
-                                      child: _shadeTile(
-                                        icon: Icons.screen_share_rounded,
-                                        label: 'Mirror',
-                                        active: state.activeScreenViewerPeer?.id == device.id,
-                                        accent: accent,
-                                        onTap: device.isOnline
-                                            ? () {
-                                                setState(() {
-                                                  _shadeOpen = false;
-                                                  _phonePage = 'mirror';
-                                                });
-                                                openMirror();
-                                              }
-                                            : null,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: _shadeTile(
-                                        icon: Icons.dialpad_rounded,
-                                        label: 'Dial',
-                                        active: false,
-                                        accent: accent,
-                                        onTap: () => setState(() {
-                                          _shadeOpen = false;
-                                          _phonePage = 'dial';
-                                        }),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: _shadeTile(
-                                        icon: Icons.folder_open_rounded,
-                                        label: 'Files',
-                                        active: false,
-                                        accent: accent,
-                                        onTap: () => setState(() {
-                                          _shadeOpen = false;
-                                          _phonePage = 'files';
-                                        }),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: _shadeTile(
-                                        icon: Icons.send_rounded,
-                                        label: 'Send',
-                                        active: false,
-                                        accent: accent,
-                                        onTap: () => setState(() {
-                                          _shadeOpen = false;
-                                          _phonePage = 'send';
-                                        }),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 14),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text('Active Alerts (${alerts.length})', style: const TextStyle(fontSize: 12.5)),
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        minimumSize: Size.zero,
-                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      onPressed: () {
-                                        setState(() => _shadeOpen = false);
-                                        state.openNotifications(deviceId: device.id);
-                                      },
-                                      child: const Text('Open Full', style: TextStyle(fontSize: 12)),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Expanded(
-                                  child: alerts.isEmpty
-                                      ? Center(
+                                    // Live Android Status Bar row (Carrier / SIM + Wi-Fi + Signal + Battery % + Health)
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          simReady ? Icons.sim_card_rounded : Icons.sim_card_alert_outlined,
+                                          size: 13,
+                                          color: simReady ? LocoColors.success : onSurf.withValues(alpha: 0.48),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
                                           child: Text(
-                                            'All caught up • No active notifications',
-                                            style: Theme.of(context).textTheme.bodySmall,
-                                            textAlign: TextAlign.center,
+                                            carrier,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 11.5, color: onSurf.withValues(alpha: 0.78)),
                                           ),
-                                        )
-                                      : ListView.separated(
-                                          itemCount: alerts.length,
-                                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                                          itemBuilder: (_, i) {
-                                            final n = alerts[i];
-                                            return Container(
-                                              padding: const EdgeInsets.all(11),
-                                              decoration: BoxDecoration(
-                                                color: Theme.of(context).cardTheme.color,
-                                                borderRadius: BorderRadius.circular(14),
-                                                border: Border.all(color: Theme.of(context).dividerColor),
+                                        ),
+                                        const Spacer(),
+                                        Icon(
+                                          wifiOn ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                                          size: 14,
+                                          color: wifiOn ? accent : onSurf.withValues(alpha: 0.42),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Icon(
+                                          dataOn ? Icons.signal_cellular_alt_rounded : Icons.signal_cellular_off_rounded,
+                                          size: 14,
+                                          color: dataOn ? LocoColors.success : onSurf.withValues(alpha: 0.42),
+                                        ),
+                                        if (battPct >= 0) ...[
+                                          const SizedBox(width: 7),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: (charging ? LocoColors.success : onSurf)
+                                                  .withValues(alpha: charging ? 0.18 : 0.08),
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  charging ? Icons.battery_charging_full_rounded : Icons.battery_std_rounded,
+                                                  size: 12.5,
+                                                  color: charging ? LocoColors.success : (battPct <= 20 ? LocoColors.error : onSurf),
+                                                ),
+                                                const SizedBox(width: 2),
+                                                Text(
+                                                  '$battPct%',
+                                                  style: TextStyle(fontSize: 10.5, color: onSurf),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    // Clock + Health Badge + Sync + Collapse
+                                    Row(
+                                      children: [
+                                        Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _clockText.isNotEmpty ? _clockText : _clockNow(),
+                                              style: Theme.of(context).textTheme.headlineMedium?.copyWith(height: 1.05),
+                                            ),
+                                            if (battHealth.isNotEmpty)
+                                              Text(
+                                                'Battery: $battHealth${charging ? " • Charging" : ""}',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: battHealth == 'Good'
+                                                      ? LocoColors.success
+                                                      : onSurf.withValues(alpha: 0.58),
+                                                ),
                                               ),
+                                          ],
+                                        ),
+                                        const Spacer(),
+                                        IconButton(
+                                          tooltip: 'Refresh Live Status & Alerts',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            state.syncActiveNotificationsFromConnectedDevices();
+                                            state.refreshRemoteDeviceStatus(device);
+                                            state.showResultToast('Syncing live status from ${device.name}...');
+                                          },
+                                          icon: const Icon(Icons.sync_rounded, size: 19),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Close Shade',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => setState(() => _shadeOpen = false),
+                                          icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 22),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    // Row 1: Real Android Quick Control Toggles (Data, Sound, DND, Speaker)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: dataOn ? Icons.cell_tower_rounded : Icons.signal_cellular_off_rounded,
+                                            label: dataOn ? 'Data ON' : 'Data Panel',
+                                            active: dataOn,
+                                            accent: accent,
+                                            onTap: device.isOnline
+                                                ? () => state.openRemoteSystemPanel(device, 'data')
+                                                : null,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: ringerIcon,
+                                            label: ringerLabel,
+                                            active: ringer != 'normal',
+                                            accent: accent,
+                                            onTap: device.isOnline
+                                                ? () => state.setRemoteRingerMode(device, nextRinger)
+                                                : null,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: Icons.do_not_disturb_on_rounded,
+                                            label: 'DND',
+                                            active: dndOn,
+                                            accent: accent,
+                                            onTap: device.isOnline
+                                                ? () => state.setRemoteRingerMode(device, dndOn ? 'dnd_off' : 'dnd')
+                                                : null,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: speakerOn ? Icons.volume_up_rounded : Icons.hearing_rounded,
+                                            label: speakerOn ? 'Speaker' : 'Earpiece',
+                                            active: speakerOn,
+                                            accent: accent,
+                                            onTap: device.isOnline
+                                                ? () => state.setRemoteCallSpeaker(device, !speakerOn)
+                                                : null,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 7),
+                                    // Row 2: Device Actions (Mirror, Dial, Files, Send)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: Icons.screen_share_rounded,
+                                            label: 'Mirror',
+                                            active: state.activeScreenViewerPeer?.id == device.id,
+                                            accent: accent,
+                                            onTap: device.isOnline
+                                                ? () {
+                                                    setState(() {
+                                                      _shadeOpen = false;
+                                                      _phonePage = 'mirror';
+                                                    });
+                                                    openMirror();
+                                                  }
+                                                : null,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: Icons.dialpad_rounded,
+                                            label: 'Dial',
+                                            active: false,
+                                            accent: accent,
+                                            onTap: () => setState(() {
+                                              _shadeOpen = false;
+                                              _phonePage = 'dial';
+                                            }),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: Icons.folder_open_rounded,
+                                            label: 'Files',
+                                            active: false,
+                                            accent: accent,
+                                            onTap: () => setState(() {
+                                              _shadeOpen = false;
+                                              _phonePage = 'files';
+                                            }),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Expanded(
+                                          child: _shadeTile(
+                                            icon: Icons.send_rounded,
+                                            label: 'Send',
+                                            active: false,
+                                            accent: accent,
+                                            onTap: () => setState(() {
+                                              _shadeOpen = false;
+                                              _phonePage = 'send';
+                                            }),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          'Active Alerts (${alerts.length})',
+                                          style: const TextStyle(fontSize: 12.5),
+                                        ),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          onPressed: () {
+                                            setState(() => _shadeOpen = false);
+                                            state.openNotifications(deviceId: device.id);
+                                          },
+                                          child: const Text('Open Full', style: TextStyle(fontSize: 12)),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Expanded(
+                                      child: alerts.isEmpty
+                                          ? Center(
                                               child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Text(
-                                                    n.appName.isNotEmpty ? n.appName : device.name,
-                                                    style: TextStyle(fontSize: 10.5, color: accent),
+                                                  Icon(
+                                                    Icons.notifications_none_rounded,
+                                                    size: 32,
+                                                    color: onSurf.withValues(alpha: 0.30),
                                                   ),
+                                                  const SizedBox(height: 6),
                                                   Text(
-                                                    n.title,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(fontSize: 12.5),
-                                                  ),
-                                                  Text(
-                                                    n.body,
-                                                    maxLines: 2,
-                                                    overflow: TextOverflow.ellipsis,
+                                                    'No active notifications',
                                                     style: Theme.of(context).textTheme.bodySmall,
+                                                  ),
+                                                  const SizedBox(height: 8),
+                                                  OutlinedButton.icon(
+                                                    style: OutlinedButton.styleFrom(
+                                                      minimumSize: const Size(0, 34),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                                    ),
+                                                    onPressed: device.isOnline
+                                                        ? () {
+                                                            state.syncActiveNotificationsFromConnectedDevices();
+                                                            state.refreshRemoteDeviceStatus(device);
+                                                          }
+                                                        : null,
+                                                    icon: const Icon(Icons.sync_rounded, size: 14),
+                                                    label: const Text('Sync Now', style: TextStyle(fontSize: 11.5)),
                                                   ),
                                                 ],
                                               ),
-                                            );
-                                          },
+                                            )
+                                          : ListView.separated(
+                                              itemCount: alerts.length,
+                                              separatorBuilder: (_, __) => const SizedBox(height: 7),
+                                              itemBuilder: (_, i) {
+                                                final n = alerts[i];
+                                                Uint8List? iconBytes;
+                                                if (n.appIconBase64.isNotEmpty) {
+                                                  try {
+                                                    iconBytes = base64Decode(n.appIconBase64);
+                                                  } catch (_) {}
+                                                }
+                                                return Container(
+                                                  padding: const EdgeInsets.fromLTRB(10, 9, 6, 9),
+                                                  decoration: LocoTheme.elevatedBox(
+                                                    color: Theme.of(context).cardTheme.color ?? shadeBg,
+                                                    isDark: isDark,
+                                                    radius: 14,
+                                                  ),
+                                                  child: Row(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      if (iconBytes != null)
+                                                        ClipRRect(
+                                                          borderRadius: BorderRadius.circular(7),
+                                                          child: Image.memory(iconBytes, width: 26, height: 26, fit: BoxFit.cover),
+                                                        )
+                                                      else
+                                                        Container(
+                                                          width: 26,
+                                                          height: 26,
+                                                          decoration: BoxDecoration(
+                                                            color: accent.withValues(alpha: 0.16),
+                                                            borderRadius: BorderRadius.circular(7),
+                                                          ),
+                                                          child: Icon(Icons.notifications_rounded, size: 15, color: accent),
+                                                        ),
+                                                      const SizedBox(width: 9),
+                                                      Expanded(
+                                                        child: Column(
+                                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                                          children: [
+                                                            Text(
+                                                              n.appName.isNotEmpty ? n.appName : device.name,
+                                                              style: TextStyle(fontSize: 10, color: accent),
+                                                            ),
+                                                            Text(
+                                                              n.title,
+                                                              maxLines: 1,
+                                                              overflow: TextOverflow.ellipsis,
+                                                              style: const TextStyle(fontSize: 12),
+                                                            ),
+                                                            if (n.body.isNotEmpty)
+                                                              Text(
+                                                                n.body,
+                                                                maxLines: 2,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                      if (n.notifKey.isNotEmpty)
+                                                        IconButton(
+                                                          tooltip: 'Dismiss on phone',
+                                                          visualDensity: VisualDensity.compact,
+                                                          padding: EdgeInsets.zero,
+                                                          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                                                          onPressed: () => state.dismissRemoteNotification(device, n.notifKey),
+                                                          icon: Icon(Icons.close_rounded, size: 15, color: onSurf.withValues(alpha: 0.55)),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Center(
+                                      child: GestureDetector(
+                                        onTap: () => setState(() => _shadeOpen = false),
+                                        child: Container(
+                                          width: 64,
+                                          height: 4,
+                                          margin: const EdgeInsets.only(top: 6, bottom: 2),
+                                          decoration: BoxDecoration(
+                                            color: onSurf.withValues(alpha: 0.28),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
                                         ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 8),
-                                Center(
-                                  child: TextButton.icon(
-                                    onPressed: () => setState(() => _shadeOpen = false),
-                                    icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 18),
-                                    label: const Text('Close Shade', style: TextStyle(fontSize: 12)),
-                                  ),
-                                ),
-                              ],
-                            ),
+                              );
+                            },
                           ),
                         ),
                       ),

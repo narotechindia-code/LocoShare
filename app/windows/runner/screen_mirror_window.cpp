@@ -224,14 +224,18 @@ void ScreenMirrorWindow::MaybeAutoRotateWindow() {
   const double aspect = static_cast<double>(frame_w_) / frame_h_;
   const bool orient_changed = !has_seen_orientation_ || (is_landscape != last_landscape_);
   const bool aspect_changed =
-      last_aspect_ > 0.0 && std::fabs(aspect - last_aspect_) > 0.25;
+      last_aspect_ > 0.0 && std::fabs(aspect - last_aspect_) > 0.22;
   if (!orient_changed && !aspect_changed) return;
 
   has_seen_orientation_ = true;
   last_landscape_ = is_landscape;
   last_aspect_ = aspect;
 
-  if (::IsZoomed(hwnd_)) return;  // respect user maximized state
+  // BUG-004: Always refresh canvas even if zoomed; otherwise snap window dimensions to match orientation.
+  if (::IsZoomed(hwnd_)) {
+    ::InvalidateRect(hwnd_, nullptr, TRUE);
+    return;
+  }
 
   // Compute crisp window dimensions matching the actual frame aspect ratio
   const int chrome_h = kToolbarHeight + kNavBarHeight;
@@ -280,6 +284,7 @@ void ScreenMirrorWindow::MaybeAutoRotateWindow() {
 
   ::SetWindowPos(hwnd_, nullptr, nx, ny, total_w, total_h,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+  ::RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
 void ScreenMirrorWindow::SetLocked(bool locked) {

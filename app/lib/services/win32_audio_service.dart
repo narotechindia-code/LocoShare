@@ -43,9 +43,9 @@ class Win32AudioService {
     wfx.ref.cbSize = 0;
 
     try {
-      // Open Output (Speaker)
+      // Open Output (Speaker) with automatic fallback to Windows default (_waveMapper)
       _hWaveOut = calloc<IntPtr>();
-      final outRes = waveOutOpen(
+      var outRes = waveOutOpen(
         _hWaveOut!,
         speakerIndex < 0 ? _waveMapper : speakerIndex,
         wfx,
@@ -53,14 +53,17 @@ class Win32AudioService {
         0,
         CALLBACK_NULL,
       );
+      if (outRes != MMSYSERR_NOERROR && speakerIndex >= 0) {
+        outRes = waveOutOpen(_hWaveOut!, _waveMapper, wfx, 0, 0, CALLBACK_NULL);
+      }
       if (outRes != MMSYSERR_NOERROR) {
         free(_hWaveOut!);
         _hWaveOut = null;
       }
 
-      // Open Input (Microphone)
+      // Open Input (Microphone) with automatic fallback to Windows default (_waveMapper)
       _hWaveIn = calloc<IntPtr>();
-      final inRes = waveInOpen(
+      var inRes = waveInOpen(
         _hWaveIn!,
         micIndex < 0 ? _waveMapper : micIndex,
         wfx,
@@ -68,6 +71,9 @@ class Win32AudioService {
         0,
         CALLBACK_NULL,
       );
+      if (inRes != MMSYSERR_NOERROR && micIndex >= 0) {
+        inRes = waveInOpen(_hWaveIn!, _waveMapper, wfx, 0, 0, CALLBACK_NULL);
+      }
       if (inRes == MMSYSERR_NOERROR) {
         final hIn = _hWaveIn!.value;
         for (var i = 0; i < _numBuffers; i++) {
@@ -132,7 +138,7 @@ class Win32AudioService {
   void playPcmChunk(Uint8List pcm) {
     if (!_running || _hWaveOut == null || pcm.isEmpty) return;
     // Cap queued playback buffers to avoid unbounded lag/memory if stalled
-    if (_outPending.length > 40) return;
+    if (_outPending.length > 60) return;
     final hOut = _hWaveOut!.value;
     final buf = calloc<Uint8>(pcm.length);
     buf.asTypedList(pcm.length).setAll(0, pcm);

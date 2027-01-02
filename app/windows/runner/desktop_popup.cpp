@@ -861,6 +861,19 @@ LRESULT CALLBACK DesktopPopup::WndProc(HWND hwnd, UINT msg, WPARAM wparam,
 // --- DesktopPopupManager (real vertical bottom-to-top stacking!) ---
 
 void DesktopPopupManager::Show(const DesktopPopup::Options& opts) {
+  // BUG-001: Always replace/update any existing visible call popup for the same peer
+  // so repeated RINGING broadcasts (dual-SIM / number update) never stack two popups.
+  if (opts.kind == "call") {
+    for (auto& p : popups_) {
+      if (p->Kind() == "call" && p->IsVisible() &&
+          (opts.peer_id.empty() || p->PeerId() == opts.peer_id)) {
+        p->Show(opts, 0);
+        Relayout();
+        return;
+      }
+    }
+  }
+
   // Reuse/replace existing popup with the exact same notif_key (updates in place)
   if (!opts.notif_key.empty()) {
     for (auto& p : popups_) {

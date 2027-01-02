@@ -18,7 +18,7 @@ class LocoLogo extends StatelessWidget {
       height: size,
       child: ClipRect(
         child: Transform.scale(
-          scale: 1.26,
+          scale: 1.0,
           child: Image.asset(
             'assets/images/logo.png',
             width: size,

@@ -43,6 +43,18 @@ class LocoNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        fun cancelNotificationByKey(notifKey: String): Boolean {
+            if (notifKey.isEmpty()) return false
+            val svc = instance ?: return false
+            return try {
+                svc.cancelNotification(notifKey)
+                replyTargets.remove(notifKey)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun getActivePayloads(): List<Map<String, Any>> {
             val svc = instance ?: return emptyList()
             return try {
@@ -174,7 +186,9 @@ class LocoNotificationListenerService : NotificationListenerService() {
         val isCallNotif = notif.category == Notification.CATEGORY_CALL ||
             pkg.contains("dialer", ignoreCase = true) ||
             pkg.contains("telecom", ignoreCase = true) ||
-            pkg.contains("incallui", ignoreCase = true)
+            pkg.contains("incallui", ignoreCase = true) ||
+            pkg.contains("callui", ignoreCase = true) ||
+            pkg.equals("com.android.phone", ignoreCase = true)
 
         var canReply = false
         if (actions != null && actions.isNotEmpty()) {

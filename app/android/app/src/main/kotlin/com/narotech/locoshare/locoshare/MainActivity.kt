@@ -98,6 +98,7 @@ class MainActivity : FlutterActivity() {
     @Volatile private var mirrorMaxFps = 60
     @Volatile private var mirrorMaxRes = 720
     @Volatile private var mirrorLocked = false
+    @Volatile private var mirrorResizing = false
     @Volatile private var lastOrientCheckMs = 0L
     @Volatile private var mirrorSending = false
 
@@ -189,6 +190,7 @@ class MainActivity : FlutterActivity() {
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
     private var prevAudioMode: Int? = null
+    private var prevSpeakerphoneOn: Boolean? = null
     private var activeRingtone: Ringtone? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -250,6 +252,28 @@ class MainActivity : FlutterActivity() {
                         val list = LocoNotificationListenerService.getActivePayloads()
                         mainHandler.post { result.success(list) }
                     }
+                }
+                "dismissNotification" -> {
+                    val key = call.arguments as? String ?: ""
+                    result.success(LocoNotificationListenerService.cancelNotificationByKey(key))
+                }
+                "getDeviceStatus" -> {
+                    thread(isDaemon = true) {
+                        val status = collectDeviceStatus()
+                        mainHandler.post { result.success(status) }
+                    }
+                }
+                "setRingerMode" -> {
+                    val mode = call.arguments as? String ?: "normal"
+                    result.success(applyRingerMode(mode))
+                }
+                "setCallSpeakerphone" -> {
+                    val on = call.arguments as? Boolean ?: true
+                    result.success(applySpeakerphone(on))
+                }
+                "openSystemPanel" -> {
+                    val panel = call.arguments as? String ?: "internet"
+                    result.success(openSystemSettingsPanel(panel))
                 }
                 "openFolder" -> {
                     val path = call.arguments as? String ?: ""
@@ -850,10 +874,14 @@ class MainActivity : FlutterActivity() {
         }
         var rawW = pt.x.coerceAtLeast(1)
         var rawH = pt.y.coerceAtLeast(1)
+        // Cross-check with global display rotation & WindowMetrics so landscape games
+        // are detected accurately on Android 12–15 even when LocoShare is backgrounded.
         val rotIsLandscape = (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270)
-        if (rotIsLandscape && rawW < rawH) {
+        val cfgLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val effectiveLandscape = rotIsLandscape || (cfgLandscape && display == null)
+        if (effectiveLandscape && rawW < rawH) {
             val tmp = rawW; rawW = rawH; rawH = tmp
-        } else if (!rotIsLandscape && rawW > rawH) {
+        } else if (!effectiveLandscape && rawW > rawH) {
             val tmp = rawW; rawW = rawH; rawH = tmp
         }
 
@@ -900,13 +928,14 @@ class MainActivity : FlutterActivity() {
 
             val now = System.currentTimeMillis()
             // Periodically re-check global display rotation so landscape games resize instantaneously
-            if (now - lastOrientCheckMs > 200) {
+            if (!mirrorResizing && now - lastOrientCheckMs > 180) {
                 lastOrientCheckMs = now
                 val (wantW, wantH) = computeMirrorSize()
                 if (wantW != mirrorWidth || wantH != mirrorHeight) {
                     r.acquireLatestImage()?.close()
                     val vd = virtualDisplay
                     if (vd != null) {
+                        mirrorResizing = true
                         bgHandler.post {
                             try {
                                 val oldReader = imageReader
@@ -915,7 +944,10 @@ class MainActivity : FlutterActivity() {
                                 vd.resize(wantW, wantH, resources.displayMetrics.densityDpi)
                                 vd.setSurface(nextReader.surface)
                                 oldReader?.close()
-                            } catch (_: Exception) {}
+                            } catch (_: Exception) {
+                            } finally {
+                                mirrorResizing = false
+                            }
                         }
                     }
                     return@setOnImageAvailableListener
@@ -1193,7 +1225,14 @@ class MainActivity : FlutterActivity() {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
                 if (prevAudioMode == null) prevAudioMode = am.mode
+                if (prevSpeakerphoneOn == null) {
+                    @Suppress("DEPRECATION")
+                    prevSpeakerphoneOn = am.isSpeakerphoneOn
+                }
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
+                // BUG-007: Default LAN Voice to loud speakerphone so two-way audio is immediately audible
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = true
             }
             val rec = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -1274,12 +1313,195 @@ class MainActivity : FlutterActivity() {
             audioTrack?.release()
         } catch (_: Exception) {}
         audioTrack = null
+        prevSpeakerphoneOn?.let { spk ->
+            try {
+                @Suppress("DEPRECATION")
+                (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isSpeakerphoneOn = spk
+            } catch (_: Exception) {}
+        }
+        prevSpeakerphoneOn = null
         prevAudioMode?.let { mode ->
             try {
                 (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode = mode
             } catch (_: Exception) {}
         }
         prevAudioMode = null
+    }
+
+    private fun collectDeviceStatus(): Map<String, Any> {
+        val status = mutableMapOf<String, Any>()
+        // Battery % + Charging + Health (FEAT-001)
+        try {
+            val bIntent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = bIntent?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = bIntent?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else -1
+            val plugged = bIntent?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+            val healthCode = bIntent?.getIntExtra(android.os.BatteryManager.EXTRA_HEALTH, 0) ?: 0
+            val healthLabel = when (healthCode) {
+                android.os.BatteryManager.BATTERY_HEALTH_GOOD -> "Good"
+                android.os.BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+                android.os.BatteryManager.BATTERY_HEALTH_DEAD -> "Poor"
+                android.os.BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "Over Voltage"
+                android.os.BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+                else -> "Normal"
+            }
+            status["batteryPct"] = pct
+            status["charging"] = plugged != 0
+            status["batteryHealth"] = healthLabel
+        } catch (_: Exception) {
+            status["batteryPct"] = -1
+            status["charging"] = false
+            status["batteryHealth"] = "Normal"
+        }
+
+        // SIM & Carrier status
+        try {
+            val tm = getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+            val carrier = tm?.networkOperatorName?.trim().orEmpty()
+            val simReady = tm?.simState == android.telephony.TelephonyManager.SIM_STATE_READY
+            val dataEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try { tm?.isDataEnabled ?: false } catch (_: Exception) { false }
+            } else {
+                false
+            }
+            status["simReady"] = simReady
+            status["carrierName"] = if (carrier.isNotEmpty()) carrier else (if (simReady) "SIM Active" else "No SIM")
+            status["mobileDataEnabled"] = dataEnabled
+        } catch (_: Exception) {
+            status["simReady"] = false
+            status["carrierName"] = "Unknown"
+            status["mobileDataEnabled"] = false
+        }
+
+        // Wi-Fi & Network type
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val net = cm?.activeNetwork
+            val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+            status["wifiConnected"] = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            status["cellularConnected"] = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        } catch (_: Exception) {
+            status["wifiConnected"] = true
+            status["cellularConnected"] = false
+        }
+
+        // Ringer & DND state (FEAT-002)
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val ringer = when (am?.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "silent"
+                AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                else -> "normal"
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            val dndOn = (nm?.currentInterruptionFilter ?: android.app.NotificationManager.INTERRUPTION_FILTER_ALL) !=
+                android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+            status["ringerMode"] = ringer
+            status["dndEnabled"] = dndOn
+            status["dndAccessGranted"] = nm?.isNotificationPolicyAccessGranted == true
+            @Suppress("DEPRECATION")
+            status["speakerphoneOn"] = am?.isSpeakerphoneOn == true
+        } catch (_: Exception) {
+            status["ringerMode"] = "normal"
+            status["dndEnabled"] = false
+            status["dndAccessGranted"] = false
+            status["speakerphoneOn"] = false
+        }
+        return status
+    }
+
+    private fun applyRingerMode(mode: String): Map<String, Any> {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return mapOf("ok" to false, "error" to "AudioManager unavailable")
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        return try {
+            when (mode) {
+                "dnd" -> {
+                    if (nm == null || !nm.isNotificationPolicyAccessGranted) {
+                        val i = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        return mapOf("ok" to false, "error" to "Grant Do Not Disturb access on phone")
+                    }
+                    nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                    mapOf("ok" to true)
+                }
+                "dnd_off" -> {
+                    if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                        nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+                        return mapOf("ok" to true)
+                    }
+                    mapOf("ok" to false, "error" to "DND access required")
+                }
+                "silent" -> {
+                    if (nm != null && !nm.isNotificationPolicyAccessGranted) {
+                        return mapOf("ok" to false, "error" to "Grant DND access on phone to silence")
+                    }
+                    am.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    mapOf("ok" to true)
+                }
+                "vibrate" -> {
+                    am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    mapOf("ok" to true)
+                }
+                else -> {
+                    if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                        nm.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+                    }
+                    am.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    mapOf("ok" to true)
+                }
+            }
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to (e.message ?: "Failed to change ringer mode"))
+        }
+    }
+
+    private fun applySpeakerphone(on: Boolean): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = on
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openSystemSettingsPanel(panel: String): Boolean {
+        return try {
+            val intent = when (panel) {
+                "data" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                } else {
+                    Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+                }
+                "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_WIFI)
+                } else {
+                    Intent(Settings.ACTION_WIFI_SETTINGS)
+                }
+                "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                "sound" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Intent(Settings.Panel.ACTION_VOLUME)
+                } else {
+                    Intent(Settings.ACTION_SOUND_SETTINGS)
+                }
+                "dnd" -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                "battery" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+                else -> Intent(Settings.ACTION_SETTINGS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     private fun registerScreenshotObserver(mainHandler: Handler) {

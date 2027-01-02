@@ -105,6 +105,11 @@ class NetworkService {
   })? onRemoteNotification;
   void Function(DeviceInfoModel peer, String notifKey)? onRemoteNotificationRemoved;
   Future<List<Map<String, dynamic>>> Function()? onGetActiveNotificationsRequested;
+  Future<bool> Function(String notifKey)? onDismissNotificationRequested;
+  Future<Map<String, dynamic>> Function()? onGetDeviceStatusRequested;
+  Future<({bool ok, String error})> Function(String mode)? onSetRingerModeRequested;
+  Future<bool> Function(bool on)? onSetCallSpeakerRequested;
+  Future<bool> Function(String panel)? onOpenSystemPanelRequested;
   void Function(DeviceInfoModel peer, String remotePath, String fileName, String thumbBase64)?
       onScreenshotTaken;
   Future<({bool ok, String error})> Function(String notifKey, String replyText)?
@@ -562,6 +567,51 @@ class NetworkService {
             socket,
             sessionKey,
             utf8.encode(jsonEncode({'type': 'ACTIVE_NOTIFICATIONS_RESULT', 'items': items})),
+          );
+        } else if (type == 'DISMISS_NOTIFICATION') {
+          final nKey = (msg['notifKey'] as String?) ?? '';
+          final ok = await (onDismissNotificationRequested?.call(nKey) ?? Future.value(false));
+          await _sendEncrypted(
+            socket,
+            sessionKey,
+            utf8.encode(jsonEncode({'type': 'DISMISS_NOTIFICATION_RESULT', 'ok': ok})),
+          );
+        } else if (type == 'GET_DEVICE_STATUS') {
+          final status = await (onGetDeviceStatusRequested?.call() ??
+              Future.value(<String, dynamic>{}));
+          await _sendEncrypted(
+            socket,
+            sessionKey,
+            utf8.encode(jsonEncode({'type': 'DEVICE_STATUS_RESULT', 'status': status})),
+          );
+        } else if (type == 'SET_RINGER_MODE') {
+          final mode = (msg['mode'] as String?) ?? 'normal';
+          final res = await (onSetRingerModeRequested?.call(mode) ??
+              Future.value((ok: false, error: 'Unsupported on this device')));
+          await _sendEncrypted(
+            socket,
+            sessionKey,
+            utf8.encode(jsonEncode({
+              'type': 'SET_RINGER_MODE_RESULT',
+              'ok': res.ok,
+              if (res.error.isNotEmpty) 'error': res.error,
+            })),
+          );
+        } else if (type == 'SET_CALL_SPEAKER') {
+          final on = msg['on'] == true;
+          final ok = await (onSetCallSpeakerRequested?.call(on) ?? Future.value(false));
+          await _sendEncrypted(
+            socket,
+            sessionKey,
+            utf8.encode(jsonEncode({'type': 'SET_CALL_SPEAKER_RESULT', 'ok': ok})),
+          );
+        } else if (type == 'OPEN_SYSTEM_PANEL') {
+          final panel = (msg['panel'] as String?) ?? 'data';
+          final ok = await (onOpenSystemPanelRequested?.call(panel) ?? Future.value(false));
+          await _sendEncrypted(
+            socket,
+            sessionKey,
+            utf8.encode(jsonEncode({'type': 'OPEN_SYSTEM_PANEL_RESULT', 'ok': ok})),
           );
         } else if (type == 'NOTIFICATION_REPLY') {
           final nKey = (msg['notifKey'] as String?) ?? '';
@@ -1561,6 +1611,93 @@ class NetworkService {
       await _sendEncrypted(socket, key, utf8.encode(jsonEncode({'type': 'BYE'})));
       final list = (resp['files'] as List?) ?? [];
       return list.cast<Map<String, dynamic>>();
+    } finally {
+      await socket.close();
+    }
+  }
+
+  Future<bool> dismissRemoteNotification(DeviceInfoModel target, String notifKey) async {
+    final (_, key, socket, reader) = await _connectAndHandshake(target.ipAddress, target.port);
+    try {
+      await _sendEncrypted(
+        socket,
+        key,
+        utf8.encode(jsonEncode({'type': 'DISMISS_NOTIFICATION', 'notifKey': notifKey})),
+      );
+      final respEnc = await reader.readFrame().timeout(const Duration(seconds: 6));
+      final resp = jsonDecode(utf8.decode(await _security.decryptFrame(key, respEnc)))
+          as Map<String, dynamic>;
+      return resp['ok'] == true;
+    } finally {
+      await socket.close();
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchRemoteDeviceStatus(DeviceInfoModel target) async {
+    final (_, key, socket, reader) = await _connectAndHandshake(target.ipAddress, target.port);
+    try {
+      await _sendEncrypted(
+        socket,
+        key,
+        utf8.encode(jsonEncode({'type': 'GET_DEVICE_STATUS'})),
+      );
+      final respEnc = await reader.readFrame().timeout(const Duration(seconds: 6));
+      final resp = jsonDecode(utf8.decode(await _security.decryptFrame(key, respEnc)))
+          as Map<String, dynamic>;
+      final raw = resp['status'];
+      if (raw is Map) return Map<String, dynamic>.from(raw);
+      return {};
+    } finally {
+      await socket.close();
+    }
+  }
+
+  Future<({bool ok, String error})> setRemoteRingerMode(DeviceInfoModel target, String mode) async {
+    final (_, key, socket, reader) = await _connectAndHandshake(target.ipAddress, target.port);
+    try {
+      await _sendEncrypted(
+        socket,
+        key,
+        utf8.encode(jsonEncode({'type': 'SET_RINGER_MODE', 'mode': mode})),
+      );
+      final respEnc = await reader.readFrame().timeout(const Duration(seconds: 8));
+      final resp = jsonDecode(utf8.decode(await _security.decryptFrame(key, respEnc)))
+          as Map<String, dynamic>;
+      return (ok: resp['ok'] == true, error: (resp['error'] as String?) ?? '');
+    } finally {
+      await socket.close();
+    }
+  }
+
+  Future<bool> setRemoteCallSpeaker(DeviceInfoModel target, bool on) async {
+    final (_, key, socket, reader) = await _connectAndHandshake(target.ipAddress, target.port);
+    try {
+      await _sendEncrypted(
+        socket,
+        key,
+        utf8.encode(jsonEncode({'type': 'SET_CALL_SPEAKER', 'on': on})),
+      );
+      final respEnc = await reader.readFrame().timeout(const Duration(seconds: 6));
+      final resp = jsonDecode(utf8.decode(await _security.decryptFrame(key, respEnc)))
+          as Map<String, dynamic>;
+      return resp['ok'] == true;
+    } finally {
+      await socket.close();
+    }
+  }
+
+  Future<bool> openRemoteSystemPanel(DeviceInfoModel target, String panel) async {
+    final (_, key, socket, reader) = await _connectAndHandshake(target.ipAddress, target.port);
+    try {
+      await _sendEncrypted(
+        socket,
+        key,
+        utf8.encode(jsonEncode({'type': 'OPEN_SYSTEM_PANEL', 'panel': panel})),
+      );
+      final respEnc = await reader.readFrame().timeout(const Duration(seconds: 6));
+      final resp = jsonDecode(utf8.decode(await _security.decryptFrame(key, respEnc)))
+          as Map<String, dynamic>;
+      return resp['ok'] == true;
     } finally {
       await socket.close();
     }

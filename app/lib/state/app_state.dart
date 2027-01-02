@@ -160,12 +160,26 @@ class AppState extends ChangeNotifier {
   bool _ignoreNextClipboardChange = false;
   String clipboardStatusText = 'Ready';
 
+  // Remote device live telemetry (battery health, SIM, carrier, ringer, DND)
+  final Map<String, Map<String, dynamic>> remoteDeviceStatuses = {};
+
+  // Duplicate call RINGING guard (BUG-001)
+  String _lastRingPeerId = '';
+  String _lastRingNumber = '';
+  DateTime? _lastRingAt;
+
   // Screen Mirror & Remote Control
   DeviceInfoModel? activeScreenViewerPeer;
   DeviceInfoModel? activeScreenHostPeer;
   Uint8List? liveScreenFrame;
   String? lastScreenMirrorError;
   Timer? _screenCaptureTimer;
+
+  bool get hasOngoingSession =>
+      activeScreenHostPeer != null ||
+      activeScreenViewerPeer != null ||
+      activeCallPeer != null ||
+      hasOngoingTransfer;
 
   // Popup action state (latest replyable notification / screenshot)
   String _latestPopupNotifKey = '';
@@ -1002,11 +1016,13 @@ class AppState extends ChangeNotifier {
       int timestampMs = 0,
     }) {
       if (!settings.notificationHandoffEnabled) return;
-      // BUG-001 belt-and-suspenders guard: ignore dialer/incallui duplicates while call popup is active
+      // BUG-001 belt-and-suspenders guard: ignore dialer/incallui/phone duplicates while call popup is active
       final pkgLower = pkg.toLowerCase();
       final isDialerAlert = pkgLower.contains('dialer') ||
           pkgLower.contains('telecom') ||
-          pkgLower.contains('incallui');
+          pkgLower.contains('incallui') ||
+          pkgLower.contains('callui') ||
+          pkgLower == 'com.android.phone';
       if (isDialerAlert && activePhoneCall != null && activePhoneCall!.peerId == peer.id) {
         return;
       }
@@ -1105,6 +1121,56 @@ class AppState extends ChangeNotifier {
       }
     };
 
+    network.onDismissNotificationRequested = (notifKey) async {
+      if (!Platform.isAndroid || notifKey.isEmpty) return false;
+      try {
+        return await _liveMediaChannel.invokeMethod<bool>('dismissNotification', notifKey) ?? false;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    network.onGetDeviceStatusRequested = () async {
+      if (!Platform.isAndroid) return <String, dynamic>{};
+      try {
+        final raw = await _liveMediaChannel.invokeMethod<Map<dynamic, dynamic>>('getDeviceStatus');
+        return raw != null ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      } catch (_) {
+        return <String, dynamic>{};
+      }
+    };
+
+    network.onSetRingerModeRequested = (mode) async {
+      if (!Platform.isAndroid) return (ok: false, error: 'Android only');
+      try {
+        final raw = await _liveMediaChannel.invokeMethod<Map<dynamic, dynamic>>('setRingerMode', mode);
+        if (raw != null) {
+          return (ok: raw['ok'] == true, error: (raw['error'] as String?) ?? '');
+        }
+        return (ok: false, error: 'No response from phone');
+      } catch (e) {
+        return (ok: false, error: e.toString());
+      }
+    };
+
+    network.onSetCallSpeakerRequested = (on) async {
+      if (!Platform.isAndroid) return false;
+      try {
+        return await _liveMediaChannel.invokeMethod<bool>('setCallSpeakerphone', on) ?? false;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    network.onOpenSystemPanelRequested = (panel) async {
+      if (!Platform.isAndroid) return false;
+      try {
+        return await _liveMediaChannel.invokeMethod<bool>('openSystemPanel', panel) ?? false;
+      } catch (_) {
+        return false;
+      }
+    };
+
     network.onNotificationReplyRequested = (notifKey, replyText) async {
       if (!Platform.isAndroid) return (ok: false, error: 'Replies only supported on Android');
       try {
@@ -1150,6 +1216,17 @@ class AppState extends ChangeNotifier {
     network.onRemotePhoneCallState = (peer, number, callState) {
       if (!settings.callHandoffEnabled) return;
       if (callState == 'RINGING') {
+        final now = DateTime.now();
+        final isDupRing = _lastRingPeerId == peer.id &&
+            _lastRingAt != null &&
+            now.difference(_lastRingAt!).inSeconds < 4 &&
+            (number == _lastRingNumber ||
+                (number == 'Incoming Call' && _lastRingNumber.isNotEmpty && _lastRingNumber != 'Incoming Call'));
+        if (isDupRing) return;
+        _lastRingPeerId = peer.id;
+        _lastRingNumber = number;
+        _lastRingAt = now;
+
         activePhoneCall = ActivePhoneCall(
           peerId: peer.id,
           peerName: peer.name,
@@ -1165,7 +1242,6 @@ class AppState extends ChangeNotifier {
           ).catchError((_) => (ok: false, status: ''));
         }
         final pid = 'phone_call_${peer.id}';
-        dismissSidePopup(pid);
         pushSidePopup(
           SidePopupNotice(
             id: pid,
@@ -1186,6 +1262,7 @@ class AppState extends ChangeNotifier {
           forceShow: true,
         );
       } else if (callState == 'OFFHOOK') {
+        _lastRingAt = null;
         activePhoneCall = ActivePhoneCall(
           peerId: peer.id,
           peerName: peer.name,
@@ -1323,6 +1400,71 @@ class AppState extends ChangeNotifier {
         return;
       } catch (_) {}
     }
+  }
+
+  Future<void> refreshRemoteDeviceStatus(DeviceInfoModel peer) async {
+    if (!peer.isOnline || peer.platform.toLowerCase() != 'android') return;
+    try {
+      final st = await network.fetchRemoteDeviceStatus(peer);
+      if (st.isNotEmpty) {
+        remoteDeviceStatuses[peer.id] = st;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> dismissRemoteNotification(DeviceInfoModel peer, String notifKey) async {
+    if (notifKey.isEmpty) return false;
+    var ok = false;
+    try {
+      ok = await network.dismissRemoteNotification(peer, notifKey);
+    } catch (_) {}
+    for (var i = 0; i < _phoneNotifications.length; i++) {
+      final n = _phoneNotifications[i];
+      if (n.isActive && n.peerId == peer.id && n.notifKey == notifKey) {
+        _phoneNotifications[i] = n.copyWith(isActive: false);
+      }
+    }
+    notifyListeners();
+    return ok;
+  }
+
+  Future<void> setRemoteRingerMode(DeviceInfoModel peer, String mode) async {
+    try {
+      final res = await network.setRemoteRingerMode(peer, mode);
+      if (res.ok) {
+        await refreshRemoteDeviceStatus(peer);
+      } else if (res.error.isNotEmpty) {
+        showResultToast(res.error, isError: true);
+      }
+    } catch (e) {
+      showResultToast('Could not update sound mode: $e', isError: true);
+    }
+  }
+
+  Future<void> setRemoteCallSpeaker(DeviceInfoModel peer, bool on) async {
+    try {
+      final ok = await network.setRemoteCallSpeaker(peer, on);
+      if (ok) {
+        final cur = Map<String, dynamic>.from(remoteDeviceStatuses[peer.id] ?? {});
+        cur['speakerphoneOn'] = on;
+        remoteDeviceStatuses[peer.id] = cur;
+        notifyListeners();
+        showResultToast(on ? 'Phone audio routed to Speaker' : 'Phone audio routed to Earpiece',
+            isSuccess: true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> openRemoteSystemPanel(DeviceInfoModel peer, String panel) async {
+    try {
+      final ok = await network.openRemoteSystemPanel(peer, panel);
+      showResultToast(
+        ok ? 'Opened ${panel.toUpperCase()} panel on ${peer.name}' : 'Could not open settings on ${peer.name}',
+        isSuccess: ok,
+        isError: !ok,
+      );
+    } catch (_) {}
   }
 
   Future<void> syncActiveNotificationsFromConnectedDevices() async {
